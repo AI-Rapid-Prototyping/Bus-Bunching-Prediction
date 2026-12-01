@@ -12,6 +12,8 @@ on:
       - "Outputs/AppalCart/appalcart_bunching_events.csv"
       - "Outputs/Predictions/**"
       - "agency_exports/**"
+      - "mmt_gtfs/**"
+      - "appalcart_gtfs/**"
       - "assets/DOT-logo-2.png"
       - "index.html"
       - "build_ip3_site.py"

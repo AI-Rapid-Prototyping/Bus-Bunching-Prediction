@@ -624,14 +624,24 @@ def load_gtfs_profile(gtfs_dir: Path) -> dict:
 def load_gtfs_profiles() -> dict[str, dict]:
     profiles = {}
     for partner in PARTNERS:
-        profile = load_gtfs_profile(AGENCY_EXPORTS / partner["key"] / "gtfs")
+        profile = load_gtfs_profile(partner_gtfs_dir(partner["key"]))
         if profile:
             profiles[partner["key"]] = profile
     return profiles
 
 
 def partner_gtfs_dir(partner_key: str) -> Path:
-    return AGENCY_EXPORTS / partner_key / "gtfs"
+    canonical = AGENCY_EXPORTS / partner_key / "gtfs"
+    if canonical.exists():
+        return canonical
+    root_fallbacks = {
+        "madison-metro": ROOT / "mmt_gtfs",
+        "appalcart": ROOT / "appalcart_gtfs",
+    }
+    fallback = root_fallbacks.get(partner_key)
+    if fallback and fallback.exists():
+        return fallback
+    return canonical
 
 
 def route_display_label(row: dict) -> str:
@@ -5100,12 +5110,24 @@ def main() -> None:
             "agency_exports/appalcart/gtfs/trips.txt",
             "agency_exports/appalcart/gtfs/shapes.txt",
             "agency_exports/appalcart/gtfs/stop_times.txt",
+            "appalcart_gtfs/agency.txt",
+            "appalcart_gtfs/routes.txt",
+            "appalcart_gtfs/stops.txt",
+            "appalcart_gtfs/trips.txt",
+            "appalcart_gtfs/shapes.txt",
+            "appalcart_gtfs/stop_times.txt",
             "agency_exports/madison-metro/gtfs/agency.txt",
             "agency_exports/madison-metro/gtfs/routes.txt",
             "agency_exports/madison-metro/gtfs/stops.txt",
             "agency_exports/madison-metro/gtfs/trips.txt",
             "agency_exports/madison-metro/gtfs/shapes.txt",
             "agency_exports/madison-metro/gtfs/stop_times.txt",
+            "mmt_gtfs/agency.txt",
+            "mmt_gtfs/routes.txt",
+            "mmt_gtfs/stops.txt",
+            "mmt_gtfs/trips.txt",
+            "mmt_gtfs/shapes.txt",
+            "mmt_gtfs/stop_times.txt",
             "parameter_model_final/model_ready_dataset.csv",
             "bus_bunching_model_final/bus_bunching_model_scored.csv",
         ],
