@@ -508,6 +508,7 @@ def parse_recipients(value: str | None) -> list[str]:
 TEXT_RULE = "-" * 48
 HTML_ACCENT = "#1f3a5f"
 DEPRIORITIZED_ROUTE_LABEL = "80"
+IGNORED_ALERT_ROUTE_LABELS = frozenset({"60", "61", "62", "63", "64"})
 
 
 def format_time(value: datetime) -> str:
@@ -578,6 +579,17 @@ def split_events_by_route(
     normalized_routes = route_labels.where(route_labels != "", route_ids)
     deprioritized_mask = normalized_routes == route_label
     return events[~deprioritized_mask].copy(), events[deprioritized_mask].copy()
+
+
+def exclude_ignored_alert_routes(events: pd.DataFrame) -> pd.DataFrame:
+    if events.empty:
+        return events.copy()
+
+    route_labels = events.get("route_label", pd.Series("", index=events.index)).fillna("").astype(str).str.strip()
+    route_ids = events.get("route_id", pd.Series("", index=events.index)).fillna("").astype(str).str.strip()
+    normalized_routes = route_labels.where(route_labels != "", route_ids)
+    keep_mask = ~normalized_routes.isin(IGNORED_ALERT_ROUTE_LABELS)
+    return events[keep_mask].copy()
 
 
 def select_split_events(
@@ -935,6 +947,7 @@ def run_daily_alert(
         .sort_values(["event_time_local", "score", "route_label"], ascending=[True, False, True])
         .copy()
     )
+    events_today = exclude_ignored_alert_routes(events_today)
     if events_today.empty and not args.send_empty_digest:
         print(
             f"Skipping daily digest for {digest_date}: "
@@ -970,6 +983,7 @@ def run_upcoming_alert(
         & (events["event_time_local"] < window_end)
         & (events["event_time_local"] > now_local)
     ].copy()
+    candidates = exclude_ignored_alert_routes(candidates)
 
     if not args.force:
         candidates = filter_unsent_events(conn, candidates)
