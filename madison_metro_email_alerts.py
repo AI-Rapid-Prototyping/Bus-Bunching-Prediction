@@ -507,8 +507,7 @@ def parse_recipients(value: str | None) -> list[str]:
 
 TEXT_RULE = "-" * 48
 HTML_ACCENT = "#1f3a5f"
-DEPRIORITIZED_ROUTE_LABEL = "80"
-IGNORED_ALERT_ROUTE_LABELS = frozenset({"60", "61", "62", "63", "64"})
+IGNORED_ALERT_ROUTE_LABELS = frozenset({"60", "61", "62", "63", "64", "80"})
 
 
 def format_time(value: datetime) -> str:
@@ -568,19 +567,6 @@ def top_route_counts(events: pd.DataFrame, limit: int = 10) -> list[tuple[str, i
     return [(str(label), int(count)) for label, count in counts.items()]
 
 
-def split_events_by_route(
-    events: pd.DataFrame, route_label: str
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    if events.empty:
-        return events.copy(), events.copy()
-
-    route_labels = events.get("route_label", pd.Series("", index=events.index)).fillna("").astype(str).str.strip()
-    route_ids = events.get("route_id", pd.Series("", index=events.index)).fillna("").astype(str).str.strip()
-    normalized_routes = route_labels.where(route_labels != "", route_ids)
-    deprioritized_mask = normalized_routes == route_label
-    return events[~deprioritized_mask].copy(), events[deprioritized_mask].copy()
-
-
 def exclude_ignored_alert_routes(events: pd.DataFrame) -> pd.DataFrame:
     if events.empty:
         return events.copy()
@@ -590,19 +576,6 @@ def exclude_ignored_alert_routes(events: pd.DataFrame) -> pd.DataFrame:
     normalized_routes = route_labels.where(route_labels != "", route_ids)
     keep_mask = ~normalized_routes.isin(IGNORED_ALERT_ROUTE_LABELS)
     return events[keep_mask].copy()
-
-
-def select_split_events(
-    action_events: pd.DataFrame,
-    deprioritized_events: pd.DataFrame,
-    max_events: int,
-) -> tuple[list[dict[str, str]], int, list[dict[str, str]], int]:
-    action_fields, action_hidden = select_events(action_events, max_events)
-    remaining_slots = max(max_events - len(action_fields), 0)
-    deprioritized_fields, deprioritized_hidden = select_events(
-        deprioritized_events, remaining_slots
-    )
-    return action_fields, action_hidden, deprioritized_fields, deprioritized_hidden
 
 
 # Plain-text rendering -------------------------------------------------------
@@ -747,64 +720,25 @@ def build_daily_body(
         body_html = f'<p style="margin:28px 0 0;font-size:14px;">{esc(message)}</p>'
         return "\n".join(text), html_document(title, subtitle, body_html, footer)
 
-    action_events, route_80_events = split_events_by_route(
-        events_today, DEPRIORITIZED_ROUTE_LABEL
-    )
-    action_fields, action_hidden, route_80_fields, route_80_hidden = select_split_events(
-        action_events, route_80_events, max_events
-    )
     summary = [
         ("High-priority hotspots", str(len(events_today))),
-        ("All other routes hotspots", str(len(action_events))),
-        ("Route 80 hotspots", str(len(route_80_events))),
-        ("All other routes affected", str(action_events["route_label"].nunique())),
+        ("Routes affected", str(events_today["route_label"].nunique())),
     ]
     routes = [
         (f"Route {label}", pluralize(count, "hotspot"))
-        for label, count in top_route_counts(action_events)
+        for label, count in top_route_counts(events_today)
     ]
-    if routes:
-        top_routes_text = text_key_values(routes)
-        top_routes_html = html_key_values(routes)
-    else:
-        top_routes_text = ["  No all other routes hotspots predicted."]
-        top_routes_html = '<p style="margin:8px 0 0;font-size:14px;">No all other routes hotspots predicted.</p>'
+    fields, hidden_count = select_events(events_today, max_events)
 
     text += text_section("Summary") + text_key_values(summary)
-    text += text_section("Top all other routes") + top_routes_text
-    text += text_section("All other routes high-priority hotspots")
-    text += text_events_or_message(
-        action_fields,
-        action_hidden,
-        "No all other routes hotspots predicted for today.",
-    )
-    text += text_section("Route 80 high-priority hotspots")
-    text += text_events_or_message(
-        route_80_fields,
-        route_80_hidden,
-        "No Route 80 hotspots predicted for today.",
-    )
+    text += text_section("Top routes") + text_key_values(routes)
+    text += text_section("High-priority hotspots") + text_event_lines(fields, hidden_count)
     text += ["", "", footer]
 
     body_html = (
         html_section("Summary", html_key_values(summary))
-        + html_section("Top all other routes", top_routes_html)
-        + html_section(
-            "All other routes high-priority hotspots",
-            html_events_or_message(
-                action_fields,
-                action_hidden,
-                "No all other routes hotspots predicted for today.",
-            ),
-        )
-        + html_section(
-            "Route 80 high-priority hotspots",
-            html_events_or_message(
-                route_80_fields,
-                route_80_hidden,
-                "No Route 80 hotspots predicted for today.",
-            ),
-        )
+        + html_section("Top routes", html_key_values(routes))
+        + html_section("High-priority hotspots", html_events_table(fields, hidden_count))
     )
     return "\n".join(text), html_document(title, subtitle, body_html, footer)
 
@@ -821,56 +755,23 @@ def build_upcoming_body(
     title = "Madison Metro Transit Bus Bunching: High-Priority Upcoming Alert"
     subtitle = f"Predicted in about {lead_minutes} minutes"
     footer = f"Generated {format_time(now_local)} {now_local.tzname()}"
-    action_events, route_80_events = split_events_by_route(
-        events_upcoming, DEPRIORITIZED_ROUTE_LABEL
-    )
-    action_fields, action_hidden, route_80_fields, route_80_hidden = select_split_events(
-        action_events, route_80_events, max_events
-    )
     summary = [
         ("High-priority hotspots", str(len(events_upcoming))),
-        ("All other routes hotspots", str(len(action_events))),
-        ("Route 80 hotspots", str(len(route_80_events))),
         (
             "Alert window",
             f"{format_time(window_start)} - {format_time(window_end)} {window_end.tzname()}",
         ),
     ]
+    fields, hidden_count = select_events(events_upcoming, max_events)
 
     text = [title, subtitle]
     text += text_section("Summary") + text_key_values(summary)
-    text += text_section("All other routes high-priority hotspots")
-    text += text_events_or_message(
-        action_fields,
-        action_hidden,
-        "No all other routes hotspots in this alert window.",
-    )
-    text += text_section("Route 80 high-priority hotspots")
-    text += text_events_or_message(
-        route_80_fields,
-        route_80_hidden,
-        "No Route 80 hotspots in this alert window.",
-    )
+    text += text_section("High-priority hotspots") + text_event_lines(fields, hidden_count)
     text += ["", "", footer]
 
     body_html = (
         html_section("Summary", html_key_values(summary))
-        + html_section(
-            "All other routes high-priority hotspots",
-            html_events_or_message(
-                action_fields,
-                action_hidden,
-                "No all other routes hotspots in this alert window.",
-            ),
-        )
-        + html_section(
-            "Route 80 high-priority hotspots",
-            html_events_or_message(
-                route_80_fields,
-                route_80_hidden,
-                "No Route 80 hotspots in this alert window.",
-            ),
-        )
+        + html_section("High-priority hotspots", html_events_table(fields, hidden_count))
     )
     return "\n".join(text), html_document(title, subtitle, body_html, footer)
 
