@@ -578,6 +578,24 @@ def exclude_ignored_alert_routes(events: pd.DataFrame) -> pd.DataFrame:
     return events[keep_mask].copy()
 
 
+def select_route_b_priority_location_events(events: pd.DataFrame) -> pd.DataFrame:
+    if events.empty:
+        return events.copy()
+
+    route_labels = events.get("route_label", pd.Series("", index=events.index)).fillna("").astype(str).str.strip()
+    route_ids = events.get("route_id", pd.Series("", index=events.index)).fillna("").astype(str).str.strip()
+    normalized_routes = route_labels.where(route_labels != "", route_ids)
+    stop_names = events.get("stop_name", pd.Series("", index=events.index)).fillna("").astype(str)
+
+    route_b_mask = normalized_routes == "B"
+    priority_location_mask = stop_names.str.contains(
+        r"capitol\s+square|e\.?\s*washington|east\s+washington",
+        case=False,
+        regex=True,
+    )
+    return events[route_b_mask & priority_location_mask].copy()
+
+
 # Plain-text rendering -------------------------------------------------------
 
 def text_section(title: str) -> list[str]:
@@ -729,16 +747,38 @@ def build_daily_body(
         for label, count in top_route_counts(events_today)
     ]
     fields, hidden_count = select_events(events_today, max_events)
+    route_b_priority_events = select_route_b_priority_location_events(events_today)
+    route_b_fields, route_b_hidden_count = select_events(route_b_priority_events, max_events)
+    route_b_section_title = (
+        "Route B priority locations (Capitol Square and E Washington Ave "
+        "inbound/outbound, shared with Route A)"
+    )
+    route_b_empty_message = (
+        "No Route B hotspots at Capitol Square or E Washington Ave in this period."
+    )
 
     text += text_section("Summary") + text_key_values(summary)
     text += text_section("Top routes") + text_key_values(routes)
     text += text_section("High-priority hotspots") + text_event_lines(fields, hidden_count)
+    text += text_section(route_b_section_title) + text_events_or_message(
+        route_b_fields,
+        route_b_hidden_count,
+        route_b_empty_message,
+    )
     text += ["", "", footer]
 
     body_html = (
         html_section("Summary", html_key_values(summary))
         + html_section("Top routes", html_key_values(routes))
         + html_section("High-priority hotspots", html_events_table(fields, hidden_count))
+        + html_section(
+            route_b_section_title,
+            html_events_or_message(
+                route_b_fields,
+                route_b_hidden_count,
+                route_b_empty_message,
+            ),
+        )
     )
     return "\n".join(text), html_document(title, subtitle, body_html, footer)
 
@@ -763,15 +803,37 @@ def build_upcoming_body(
         ),
     ]
     fields, hidden_count = select_events(events_upcoming, max_events)
+    route_b_priority_events = select_route_b_priority_location_events(events_upcoming)
+    route_b_fields, route_b_hidden_count = select_events(route_b_priority_events, max_events)
+    route_b_section_title = (
+        "Route B priority locations (Capitol Square and E Washington Ave "
+        "inbound/outbound, shared with Route A)"
+    )
+    route_b_empty_message = (
+        "No Route B hotspots at Capitol Square or E Washington Ave in this alert window."
+    )
 
     text = [title, subtitle]
     text += text_section("Summary") + text_key_values(summary)
     text += text_section("High-priority hotspots") + text_event_lines(fields, hidden_count)
+    text += text_section(route_b_section_title) + text_events_or_message(
+        route_b_fields,
+        route_b_hidden_count,
+        route_b_empty_message,
+    )
     text += ["", "", footer]
 
     body_html = (
         html_section("Summary", html_key_values(summary))
         + html_section("High-priority hotspots", html_events_table(fields, hidden_count))
+        + html_section(
+            route_b_section_title,
+            html_events_or_message(
+                route_b_fields,
+                route_b_hidden_count,
+                route_b_empty_message,
+            ),
+        )
     )
     return "\n".join(text), html_document(title, subtitle, body_html, footer)
 
