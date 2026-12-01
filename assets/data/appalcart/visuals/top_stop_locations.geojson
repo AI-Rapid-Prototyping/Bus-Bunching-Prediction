@@ -16,7 +16,7 @@
         "events": 42,
         "routes": 3,
         "radius": 25.0,
-        "popup_html": "<strong>ASU Mountain Laurel Hall</strong><br>Stop ID: 14<br>Bunching events: 42<br>Routes affected: 3"
+        "popup_html": "<strong>ASU Mountain Laurel Hall</strong><br>Stop ID: 14<br>Stop-level observations: 42<br>Routes affected: 3"
       }
     },
     {
@@ -34,7 +34,7 @@
         "events": 41,
         "routes": 2,
         "radius": 24.57142857142857,
-        "popup_html": "<strong>ASU Garwood Hall</strong><br>Stop ID: 26<br>Bunching events: 41<br>Routes affected: 2"
+        "popup_html": "<strong>ASU Garwood Hall</strong><br>Stop ID: 26<br>Stop-level observations: 41<br>Routes affected: 2"
       }
     },
     {
@@ -52,7 +52,7 @@
         "events": 35,
         "routes": 1,
         "radius": 22.0,
-        "popup_html": "<strong>Dan&#x27;l Boone Inn</strong><br>Stop ID: 72<br>Bunching events: 35<br>Routes affected: 1"
+        "popup_html": "<strong>Dan&#x27;l Boone Inn</strong><br>Stop ID: 72<br>Stop-level observations: 35<br>Routes affected: 1"
       }
     },
     {
@@ -70,7 +70,7 @@
         "events": 31,
         "routes": 2,
         "radius": 20.285714285714285,
-        "popup_html": "<strong>ASU Skywalk</strong><br>Stop ID: 36<br>Bunching events: 31<br>Routes affected: 2"
+        "popup_html": "<strong>ASU Skywalk</strong><br>Stop ID: 36<br>Stop-level observations: 31<br>Routes affected: 2"
       }
     },
     {
@@ -88,7 +88,7 @@
         "events": 29,
         "routes": 2,
         "radius": 19.42857142857143,
-        "popup_html": "<strong>Watauga Medical Center</strong><br>Stop ID: 8<br>Bunching events: 29<br>Routes affected: 2"
+        "popup_html": "<strong>Watauga Medical Center</strong><br>Stop ID: 8<br>Stop-level observations: 29<br>Routes affected: 2"
       }
     },
     {
@@ -106,7 +106,7 @@
         "events": 27,
         "routes": 1,
         "radius": 18.571428571428573,
-        "popup_html": "<strong>NC 105 Ext / Azalea Dr</strong><br>Stop ID: 111<br>Bunching events: 27<br>Routes affected: 1"
+        "popup_html": "<strong>NC 105 Ext / Azalea Dr</strong><br>Stop ID: 111<br>Stop-level observations: 27<br>Routes affected: 1"
       }
     },
     {
@@ -124,7 +124,7 @@
         "events": 19,
         "routes": 1,
         "radius": 15.142857142857142,
-        "popup_html": "<strong>Vet Clinic on Wilson Dr</strong><br>Stop ID: 103<br>Bunching events: 19<br>Routes affected: 1"
+        "popup_html": "<strong>Vet Clinic on Wilson Dr</strong><br>Stop ID: 103<br>Stop-level observations: 19<br>Routes affected: 1"
       }
     },
     {
@@ -142,7 +142,7 @@
         "events": 18,
         "routes": 1,
         "radius": 14.714285714285714,
-        "popup_html": "<strong>Kingswood</strong><br>Stop ID: 55<br>Bunching events: 18<br>Routes affected: 1"
+        "popup_html": "<strong>Kingswood</strong><br>Stop ID: 55<br>Stop-level observations: 18<br>Routes affected: 1"
       }
     },
     {
@@ -160,7 +160,7 @@
         "events": 15,
         "routes": 2,
         "radius": 13.428571428571429,
-        "popup_html": "<strong>Parks &amp; Rec</strong><br>Stop ID: 10<br>Bunching events: 15<br>Routes affected: 2"
+        "popup_html": "<strong>Parks &amp; Rec</strong><br>Stop ID: 10<br>Stop-level observations: 15<br>Routes affected: 2"
       }
     },
     {
@@ -178,7 +178,7 @@
         "events": 13,
         "routes": 1,
         "radius": 12.571428571428571,
-        "popup_html": "<strong>Hodges Gap Rd</strong><br>Stop ID: 84<br>Bunching events: 13<br>Routes affected: 1"
+        "popup_html": "<strong>Hodges Gap Rd</strong><br>Stop ID: 84<br>Stop-level observations: 13<br>Routes affected: 1"
       }
     },
     {
@@ -196,7 +196,7 @@
         "events": 11,
         "routes": 2,
         "radius": 11.714285714285715,
-        "popup_html": "<strong>Boone Mall</strong><br>Stop ID: 30<br>Bunching events: 11<br>Routes affected: 2"
+        "popup_html": "<strong>Boone Mall</strong><br>Stop ID: 30<br>Stop-level observations: 11<br>Routes affected: 2"
       }
     },
     {
@@ -214,7 +214,7 @@
         "events": 10,
         "routes": 2,
         "radius": 11.285714285714285,
-        "popup_html": "<strong>Kangaroo Express</strong><br>Stop ID: 35<br>Bunching events: 10<br>Routes affected: 2"
+        "popup_html": "<strong>Kangaroo Express</strong><br>Stop ID: 35<br>Stop-level observations: 10<br>Routes affected: 2"
       }
     },
     {
@@ -232,7 +232,7 @@
         "events": 8,
         "routes": 1,
         "radius": 10.428571428571429,
-        "popup_html": "<strong>Beverly Heights Ave</strong><br>Stop ID: 109<br>Bunching events: 8<br>Routes affected: 1"
+        "popup_html": "<strong>Beverly Heights Ave</strong><br>Stop ID: 109<br>Stop-level observations: 8<br>Routes affected: 1"
       }
     },
     {
@@ -250,7 +250,7 @@
         "events": 8,
         "routes": 2,
         "radius": 10.428571428571429,
-        "popup_html": "<strong>Greenway Rd Parking Lot</strong><br>Stop ID: 92<br>Bunching events: 8<br>Routes affected: 2"
+        "popup_html": "<strong>Greenway Rd Parking Lot</strong><br>Stop ID: 92<br>Stop-level observations: 8<br>Routes affected: 2"
       }
     },
     {
@@ -268,7 +268,7 @@
         "events": 8,
         "routes": 1,
         "radius": 10.428571428571429,
-        "popup_html": "<strong>Earth Fare</strong><br>Stop ID: 56<br>Bunching events: 8<br>Routes affected: 1"
+        "popup_html": "<strong>Earth Fare</strong><br>Stop ID: 56<br>Stop-level observations: 8<br>Routes affected: 1"
       }
     },
     {
@@ -286,7 +286,7 @@
         "events": 8,
         "routes": 1,
         "radius": 10.428571428571429,
-        "popup_html": "<strong>Walmart 2</strong><br>Stop ID: 108<br>Bunching events: 8<br>Routes affected: 1"
+        "popup_html": "<strong>Walmart 2</strong><br>Stop ID: 108<br>Stop-level observations: 8<br>Routes affected: 1"
       }
     },
     {
@@ -304,7 +304,7 @@
         "events": 8,
         "routes": 2,
         "radius": 10.428571428571429,
-        "popup_html": "<strong>ASU College of Health Sciences</strong><br>Stop ID: 9<br>Bunching events: 8<br>Routes affected: 2"
+        "popup_html": "<strong>ASU College of Health Sciences</strong><br>Stop ID: 9<br>Stop-level observations: 8<br>Routes affected: 2"
       }
     },
     {
@@ -322,7 +322,7 @@
         "events": 8,
         "routes": 1,
         "radius": 10.428571428571429,
-        "popup_html": "<strong>Boone Heights 1</strong><br>Stop ID: 106<br>Bunching events: 8<br>Routes affected: 1"
+        "popup_html": "<strong>Boone Heights 1</strong><br>Stop ID: 106<br>Stop-level observations: 8<br>Routes affected: 1"
       }
     },
     {
@@ -340,7 +340,7 @@
         "events": 7,
         "routes": 1,
         "radius": 10.0,
-        "popup_html": "<strong>ASU Mountain Laurel Hall / NC 105 Ext</strong><br>Stop ID: 102<br>Bunching events: 7<br>Routes affected: 1"
+        "popup_html": "<strong>ASU Mountain Laurel Hall / NC 105 Ext</strong><br>Stop ID: 102<br>Stop-level observations: 7<br>Routes affected: 1"
       }
     },
     {
@@ -358,7 +358,7 @@
         "events": 7,
         "routes": 2,
         "radius": 10.0,
-        "popup_html": "<strong>Wilson Dr</strong><br>Stop ID: 95<br>Bunching events: 7<br>Routes affected: 2"
+        "popup_html": "<strong>Wilson Dr</strong><br>Stop ID: 95<br>Stop-level observations: 7<br>Routes affected: 2"
       }
     },
     {
@@ -376,7 +376,7 @@
         "events": 6,
         "routes": 2,
         "radius": 9.571428571428571,
-        "popup_html": "<strong>The Finmore</strong><br>Stop ID: 6<br>Bunching events: 6<br>Routes affected: 2"
+        "popup_html": "<strong>The Finmore</strong><br>Stop ID: 6<br>Stop-level observations: 6<br>Routes affected: 2"
       }
     },
     {
@@ -394,7 +394,7 @@
         "events": 6,
         "routes": 2,
         "radius": 9.571428571428571,
-        "popup_html": "<strong>McDonalds</strong><br>Stop ID: 29<br>Bunching events: 6<br>Routes affected: 2"
+        "popup_html": "<strong>McDonalds</strong><br>Stop ID: 29<br>Stop-level observations: 6<br>Routes affected: 2"
       }
     },
     {
@@ -412,7 +412,7 @@
         "events": 4,
         "routes": 1,
         "radius": 8.714285714285714,
-        "popup_html": "<strong>Meadowview Dr / Madison Ave</strong><br>Stop ID: 90<br>Bunching events: 4<br>Routes affected: 1"
+        "popup_html": "<strong>Meadowview Dr / Madison Ave</strong><br>Stop ID: 90<br>Stop-level observations: 4<br>Routes affected: 1"
       }
     },
     {
@@ -430,7 +430,7 @@
         "events": 4,
         "routes": 1,
         "radius": 8.714285714285714,
-        "popup_html": "<strong>Quail Drive</strong><br>Stop ID: 110<br>Bunching events: 4<br>Routes affected: 1"
+        "popup_html": "<strong>Quail Drive</strong><br>Stop ID: 110<br>Stop-level observations: 4<br>Routes affected: 1"
       }
     },
     {
@@ -448,7 +448,7 @@
         "events": 4,
         "routes": 2,
         "radius": 8.714285714285714,
-        "popup_html": "<strong>ASU Convocation Center</strong><br>Stop ID: 27<br>Bunching events: 4<br>Routes affected: 2"
+        "popup_html": "<strong>ASU Convocation Center</strong><br>Stop ID: 27<br>Stop-level observations: 4<br>Routes affected: 2"
       }
     },
     {
@@ -466,7 +466,7 @@
         "events": 4,
         "routes": 2,
         "radius": 8.714285714285714,
-        "popup_html": "<strong>Highland Avenue</strong><br>Stop ID: 28<br>Bunching events: 4<br>Routes affected: 2"
+        "popup_html": "<strong>Highland Avenue</strong><br>Stop ID: 28<br>Stop-level observations: 4<br>Routes affected: 2"
       }
     },
     {
@@ -484,7 +484,7 @@
         "events": 4,
         "routes": 1,
         "radius": 8.714285714285714,
-        "popup_html": "<strong>ASU University Hall</strong><br>Stop ID: 82<br>Bunching events: 4<br>Routes affected: 1"
+        "popup_html": "<strong>ASU University Hall</strong><br>Stop ID: 82<br>Stop-level observations: 4<br>Routes affected: 1"
       }
     },
     {
@@ -502,7 +502,7 @@
         "events": 3,
         "routes": 1,
         "radius": 8.285714285714285,
-        "popup_html": "<strong>King St / Hillside Dr</strong><br>Stop ID: 73<br>Bunching events: 3<br>Routes affected: 1"
+        "popup_html": "<strong>King St / Hillside Dr</strong><br>Stop ID: 73<br>Stop-level observations: 3<br>Routes affected: 1"
       }
     },
     {
@@ -520,7 +520,7 @@
         "events": 3,
         "routes": 1,
         "radius": 8.285714285714285,
-        "popup_html": "<strong>Casa Rustica</strong><br>Stop ID: 58<br>Bunching events: 3<br>Routes affected: 1"
+        "popup_html": "<strong>Casa Rustica</strong><br>Stop ID: 58<br>Stop-level observations: 3<br>Routes affected: 1"
       }
     },
     {
@@ -538,7 +538,7 @@
         "events": 3,
         "routes": 1,
         "radius": 8.285714285714285,
-        "popup_html": "<strong>Postal St / Blowing Rock Rd</strong><br>Stop ID: 7<br>Bunching events: 3<br>Routes affected: 1"
+        "popup_html": "<strong>Postal St / Blowing Rock Rd</strong><br>Stop ID: 7<br>Stop-level observations: 3<br>Routes affected: 1"
       }
     }
   ]
