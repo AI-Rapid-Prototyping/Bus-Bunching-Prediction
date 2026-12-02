@@ -3517,8 +3517,20 @@ def prediction_map_panel(partner: dict, items: list[dict], horizons: dict | None
     </div>
 """
     if horizons is not None:
+        alert_controls = ""
+        if partner["key"] == "appalcart":
+            alert_controls = """
+      <div class="desktop-alert-controls" style="display:flex;gap:8px;align-items:center;">
+        <button id="desktop-alert-toggle" type="button" style="padding:6px 12px;border:1px solid #1f3a5f;border-radius:4px;background:#ffffff;color:#1f3a5f;font-size:13px;font-weight:600;cursor:pointer;">
+          Enable desktop alerts
+        </button>
+        <button id="desktop-alert-test" type="button" hidden style="padding:6px 10px;border:1px solid #d0d7de;border-radius:4px;background:#f6f8fa;color:#24292f;font-size:12px;cursor:pointer;">
+          Test alert
+        </button>
+      </div>
+"""
         horizon_data = f' data-prediction-horizons="{safe(json_for_script(horizons))}"'
-        horizon_toolbar = """
+        horizon_toolbar = f"""
     <div class="route-map-toolbar">
       <label class="route-map-control" for="prediction-horizon">
         <span>Forecast time horizon</span>
@@ -3529,6 +3541,7 @@ def prediction_map_panel(partner: dict, items: list[dict], horizons: dict | None
         </select>
       </label>
       <p id="prediction-map-status" class="map-note" role="status" aria-live="polite"></p>
+      {alert_controls}
     </div>
 """
     lats = [to_float(item.get("lat")) for item in map_items]
@@ -4652,6 +4665,120 @@ def agency_csv_refresh_script(partner: dict) -> str:
       : `<tr><td colspan="${colspan}">${escapeHtml(empty)}</td></tr>`;
   };
 
+  const ALERT_LEAD_MINUTES = config.key === "appalcart" ? 30 : 60;
+  const NOTIF_PREF_KEY = `${config.key}_desktop_alerts_enabled`;
+  const NOTIF_SENT_KEY = `${config.key}_notified_events_v2`;
+  const toggleBtn = document.getElementById("desktop-alert-toggle");
+  const testBtn = document.getElementById("desktop-alert-test");
+
+  const isAlertsEnabled = () =>
+    "Notification" in window &&
+    Notification.permission === "granted" &&
+    localStorage.getItem(NOTIF_PREF_KEY) === "true";
+
+  const syncAlertControls = () => {
+    if (!toggleBtn) return;
+    if (!("Notification" in window)) {
+      toggleBtn.hidden = true;
+      return;
+    }
+    if (Notification.permission === "denied") {
+      toggleBtn.textContent = "Desktop alerts blocked in browser";
+      toggleBtn.disabled = true;
+      if (testBtn) testBtn.hidden = true;
+      return;
+    }
+    const active = isAlertsEnabled();
+    toggleBtn.textContent = active ? "Desktop alerts: ON" : "Enable desktop alerts";
+    toggleBtn.style.background = active ? "#1f3a5f" : "#ffffff";
+    toggleBtn.style.color = active ? "#ffffff" : "#1f3a5f";
+    if (testBtn) testBtn.hidden = !active;
+  };
+
+  const sendDesktopAlert = (title, body, tag, requireInteraction = false) => {
+    if (!isAlertsEnabled()) return;
+    const notification = new Notification(title, {
+      body,
+      tag,
+      requireInteraction
+    });
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+    };
+  };
+
+  toggleBtn?.addEventListener("click", async () => {
+    if (!("Notification" in window)) return;
+    if (isAlertsEnabled()) {
+      localStorage.setItem(NOTIF_PREF_KEY, "false");
+      syncAlertControls();
+      return;
+    }
+    const permission =
+      Notification.permission === "granted"
+        ? "granted"
+        : await Notification.requestPermission();
+    if (permission === "granted") {
+      localStorage.setItem(NOTIF_PREF_KEY, "true");
+      syncAlertControls();
+      sendDesktopAlert(
+        `${config.title} Desktop Alerts Enabled`,
+        `You will be notified ${ALERT_LEAD_MINUTES} minutes before High-priority predicted bus bunching hotspots.`,
+        `${config.key}-alerts-enabled`
+      );
+    } else {
+      syncAlertControls();
+    }
+  });
+
+  testBtn?.addEventListener("click", () => {
+    sendDesktopAlert(
+      `${config.title} Test Alert`,
+      `Desktop alerts are enabled for High-priority windows within ${ALERT_LEAD_MINUTES} minutes.`,
+      `${config.key}-test-${Date.now()}`
+    );
+  });
+
+  const checkDesktopNotifications = (items, nowAgency) => {
+    if (!isAlertsEnabled()) return;
+    let sentKeys;
+    try {
+      sentKeys = new Set(JSON.parse(localStorage.getItem(NOTIF_SENT_KEY) || "[]"));
+    } catch {
+      sentKeys = new Set();
+    }
+    const dateStamp = `${nowAgency.getUTCFullYear()}-${String(nowAgency.getUTCMonth() + 1).padStart(2, "0")}-${String(nowAgency.getUTCDate()).padStart(2, "0")}`;
+    let changed = false;
+    items.filter((item) => item.priority === "High").forEach((item) => {
+      const eventHour = hourNumber(item.hour);
+      if (eventHour === null) return;
+      const eventTime = new Date(nowAgency);
+      eventTime.setUTCHours(eventHour, 0, 0, 0);
+      const minutesUntil = (eventTime.getTime() - nowAgency.getTime()) / 60000;
+      if (minutesUntil <= 0 || minutesUntil > ALERT_LEAD_MINUTES) return;
+      const key = `${dateStamp}|${item.route}|${item.hour}|${item.stopId}|${ALERT_LEAD_MINUTES}m`;
+      if (sentKeys.has(key)) return;
+      sentKeys.add(key);
+      changed = true;
+      sendDesktopAlert(
+        `${config.title} High-Priority ${ALERT_LEAD_MINUTES}-Minute Warning: Route ${item.route} at ${item.hour}`,
+        `${item.location} - in ~${Math.round(minutesUntil)} min (${item.scoreLabel})`,
+        key,
+        true
+      );
+    });
+    if (changed) {
+      try {
+        localStorage.setItem(NOTIF_SENT_KEY, JSON.stringify(Array.from(sentKeys).slice(-400)));
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  };
+
+  syncAlertControls();
+
   const predictionTableState = new Map();
   const compareRoutes = (left, right) => left.localeCompare(right, undefined, { numeric: true });
   const compareTimes = (left, right) => left.date.localeCompare(right.date) || left.hour.localeCompare(right.hour);
@@ -4809,6 +4936,7 @@ def agency_csv_refresh_script(partner: dict) -> str:
       "rest-week": { items: viewWeekItems, label: `Rest of the week: ${weekText} (through Sunday)` }
     };
     renderSelectedHorizon();
+    checkDesktopNotifications(viewRestDayItems, today);
 
     const stopRows = Array.from(stats.stopCounts.values())
       .sort((a, b) => b.count - a.count)
