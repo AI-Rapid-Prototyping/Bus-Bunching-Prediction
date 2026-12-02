@@ -25,7 +25,6 @@ AGENCY_EXPORTS = ROOT / "agency_exports"
 SNAPSHOT_ID = os.environ.get("IP3_SNAPSHOT_ID", hashlib.sha256(datetime.now(timezone.utc).isoformat().encode()).hexdigest()[:20])
 EVENT_OUTPUTS = {"madison-metro": "Outputs/Madison/madison_bunching_events.csv", "appalcart": "Outputs/AppalCart/appalcart_bunching_events.csv"}
 FORECAST_FILES = {"madison-metro": "madison_predictions.csv", "appalcart": "appalcart_predictions.csv"}
-PREDICTION_LOOKBACK_DAYS = 84
 PREDICTION_HALF_LIFE_DAYS = 21
 PREDICTION_REQUIRED_ACTIVE_WEEKS = 2
 PREDICTION_MINIMUM_EVENTS = 2
@@ -776,7 +775,7 @@ def route_overlay_available(partner_key: str) -> bool:
     return all(path.exists() for path in required)
 
 
-def build_route_overlay_payload(partner_key: str) -> dict:
+def build_route_overlay_payload(partner_key: str, include_madison_route80: bool = False) -> dict:
     gtfs_dir = partner_gtfs_dir(partner_key)
     events_path = partner_event_path(partner_key)
     routes_path = gtfs_dir / "routes.txt"
@@ -818,7 +817,11 @@ def build_route_overlay_payload(partner_key: str) -> dict:
         if partner_key == "madison-metro":
             row_scope = madison_row_scope(row)
             audit[row_scope] += 1
-            if row_scope != "operational":
+            if row_scope in {"school_route_excluded", "default_headway_excluded"}:
+                continue
+            if row_scope == "route_80_separated" and not include_madison_route80:
+                continue
+            if row_scope not in {"operational", "route_80_separated"}:
                 continue
         total_events += 1
         route_id = str(row.get("route_id") or "").strip()
@@ -2407,12 +2410,25 @@ def event_export_context(summary: dict, partner_key: str) -> str:
         "appalcart": "AppalCART",
         "madison-metro": "Madison Metro Transit",
     }.get(partner_key, "the agency")
+    if partner_key == "madison-metro":
+        detail = (
+            f"The filtered Madison operational view covers {safe(summary['date_range'])}: "
+            f"{fmt_int(summary['events'])} stop-level observations across "
+            f"{fmt_int(summary['routes_affected'])} routes and {fmt_int(summary['stops_affected'])} stops."
+        )
+        note = "Dates with zero bars mean no filtered operational bunching was observed for that service date."
+    else:
+        detail = (
+            f"The current file covers {safe(summary['date_range'])}: {fmt_int(summary['events'])} "
+            f"stop-level observations across {fmt_int(summary['routes_affected'])} routes and "
+            f"{fmt_int(summary['stops_affected'])} stops."
+        )
+        note = "A close bus pair can be counted at multiple downstream stops if it remains bunched along the route."
     return f"""
 <section class="section panel">
   <h2>Historical Evidence</h2>
-  <p>These charts summarize the current {safe(source_name)} event export. Each row is a stop-level observation where two adjacent buses on the same route and direction were predicted to arrive closer together than the scheduled-headway threshold.</p>
-  <p>The current file covers {safe(summary['date_range'])} and contains {fmt_int(summary['events'])} stop-level observations across {fmt_int(summary['routes_affected'])} routes and {fmt_int(summary['stops_affected'])} stops.</p>
-  <p class="map-note">Counts are stop-level observations. A close bus pair can be counted at multiple downstream stops if it remains bunched along the route.</p>
+  <p>{detail}</p>
+  <p class="map-note">Counts are stop-level observations from {safe(source_name)}. {safe(note)}</p>
 </section>
 """.strip()
 
@@ -2468,6 +2484,24 @@ def event_trend_chart(summary: dict, partner_key: str = "") -> str:
     rows = sorted(summary["date_counts"].items())
     if not rows:
         return empty_chart("Daily stop-level observations", "No daily observations are available.")
+    if partner_key == "madison-metro":
+        parsed_rows = []
+        for value, count in rows:
+            try:
+                parsed_rows.append((date.fromisoformat(value), count))
+            except ValueError:
+                parsed_rows = []
+                break
+        if parsed_rows:
+            counts_by_date = {value.isoformat(): count for value, count in parsed_rows}
+            start = min(value for value, _count in parsed_rows)
+            end = max(value for value, _count in parsed_rows)
+            rows = []
+            current = start
+            while current <= end:
+                key = current.isoformat()
+                rows.append((key, counts_by_date.get(key, 0)))
+                current += timedelta(days=1)
     width, height = 1040, 420
     left, right, top, bottom = 78, 32, 42, 92
     plot_w = width - left - right
@@ -2484,18 +2518,25 @@ def event_trend_chart(summary: dict, partner_key: str = "") -> str:
             f'<line x1="{left}" y1="{y:.1f}" x2="{width - right}" y2="{y:.1f}" stroke="#d9e2ea" stroke-dasharray="4 4"></line>'
             f'<text x="{left - 10}" y="{y + 4:.1f}" text-anchor="end" font-size="12" fill="#607080">{fmt_int(value)}</text>'
         )
-    for index, (date, value) in enumerate(rows):
+    label_step = max(1, math.ceil(len(rows) / 36))
+    for index, (day_text, value) in enumerate(rows):
         x = left + (index + 0.5) * plot_w / len(rows)
         h = value / max_value * plot_h
         y = top + plot_h - h
+        title_text = (
+            f"{day_text}: {fmt_int(value)} stop-level observations"
+            if value else f"{day_text}: no filtered operational bunching observed"
+        )
         bars.append(
             f'<rect x="{x - bar_w / 2:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{h:.1f}" fill="#2f6f9f">'
-            f'<title>{safe(date)}: {fmt_int(value)} stop-level observations</title></rect>'
+            f'<title>{safe(title_text)}</title></rect>'
         )
-        labels.append(
-            f'<text x="{x:.1f}" y="{max(top + 12, y - 7):.1f}" text-anchor="middle" font-size="11" fill="#1f2933">{fmt_int(value)}</text>'
-            f'<text x="{x:.1f}" y="{height - 32}" text-anchor="end" font-size="12" fill="#607080" transform="rotate(-45 {x:.1f} {height - 32})">{safe(date[5:].replace("-", "/"))}</text>'
-        )
+        if value:
+            labels.append(f'<text x="{x:.1f}" y="{max(top + 12, y - 7):.1f}" text-anchor="middle" font-size="11" fill="#1f2933">{fmt_int(value)}</text>')
+        if index % label_step == 0 or index == len(rows) - 1:
+            labels.append(
+                f'<text x="{x:.1f}" y="{height - 32}" text-anchor="end" font-size="12" fill="#607080" transform="rotate(-45 {x:.1f} {height - 32})">{safe(day_text[5:].replace("-", "/"))}</text>'
+            )
     campus_note = ""
     if partner_key == "madison-metro":
         sep2_count = summary["date_counts"].get("2026-09-02")
@@ -2520,7 +2561,7 @@ def event_trend_chart(summary: dict, partner_key: str = "") -> str:
     {''.join(bars)}
     {''.join(labels)}
   </svg>
-  <p class="map-note">Shows how observations vary by service date in the current export. Spikes are useful review dates, not proof of a one-time external cause.{safe(campus_note)}</p>
+  <p class="map-note">Shows filtered stop-level observations by service date. For Madison, zero means no filtered operational bunching was observed that day.{safe(campus_note)}</p>
 </section>
 """.strip()
 
@@ -3435,6 +3476,7 @@ def prediction_map_panel(partner: dict, items: list[dict], horizons: dict | None
     horizon_data = ""
     route_controls = ""
     route_data = ""
+    madison_controls = ""
     concise_predictions = partner["key"] == "madison-metro"
     watchlist_date = ""
     if concise_predictions and horizons:
@@ -3460,6 +3502,17 @@ def prediction_map_panel(partner: dict, items: list[dict], horizons: dict | None
         <label><input id="prediction-routes-all" type="checkbox" checked>Select all routes</label>
         <div class="prediction-route-options">{route_options}</div>
         <p class="map-note">Route lines match the history map. Route selection does not hide prediction markers.</p>
+      </fieldset>
+    </div>
+"""
+    if partner["key"] == "madison-metro":
+        madison_controls = """
+    <div class="prediction-view-controls" aria-label="Madison prediction view controls">
+      <label><input id="madison-route80-toggle" type="checkbox">Include Route 80</label>
+      <fieldset>
+        <legend>Madison prediction view</legend>
+        <label><input type="radio" name="madison-prediction-mode" value="standard" checked>Standard</label>
+        <label><input type="radio" name="madison-prediction-mode" value="ab-combined">A/B Combined</label>
       </fieldset>
     </div>
 """
@@ -3521,6 +3574,7 @@ def prediction_map_panel(partner: dict, items: list[dict], horizons: dict | None
   <div class="panel prediction-map-card">
     <h2>Likely Bunching Locations</h2>
     {horizon_toolbar}
+    {madison_controls}
     {route_controls}
     <div id="prediction-map-body" data-initial-prediction-map="{safe(map_payload)}"{horizon_data}{route_data}>
       <div id="prediction-leaflet-map" class="prediction-map" aria-label="Map of likely {safe(partner['title'])} bus-bunching locations"></div>
@@ -3587,72 +3641,6 @@ def prediction_table(title: str, items: list[dict], key: str, filterable: bool) 
     rendered = rendered.replace("  <table>", toolbar + '<div class="prediction-table-scroll" tabindex="0" role="region" aria-labelledby="pred-' + key + '-title"><table>', 1)
     return rendered.replace("  </table>", f"""  </table></div>
 <button id="pred-{key}-more" class="visual-link secondary prediction-table-more" type="button" hidden>Show more</button>""", 1)
-
-
-def advanced_analytics_panel(partner: dict) -> str:
-    return f"""
-<section class="section">
-  <section class="panel">
-    <h2>Advanced Analytics</h2>
-    <p>The dashboard refreshes from the latest Databricks event export for {safe(partner['title'])}. Prediction and watchlist scores are relative priority scores, not probabilities. A bus-bunching event is flagged when predicted arrivals are closer than 25% of scheduled headway, with a 2-minute minimum and 10-minute maximum; for a 15-minute scheduled headway, the threshold is 3.75 minutes. Recurring patterns can lose priority when they are not seen for multiple weeks.</p>
-    <p class="map-note">Early buses can be included when their predicted arrivals create a close same-route/same-direction pair. End-of-line and layover-adjacent events may self-correct, so Madison terminal approaches are kept out of high-priority operational watchlists.</p>
-  </section>
-</section>
-""".strip()
-
-
-def lookback_targets(summary: dict) -> list[tuple[str, date]]:
-    parsed_dates = []
-    for value in summary.get("date_counts", {}):
-        try:
-            parsed_dates.append(date.fromisoformat(value))
-        except ValueError:
-            continue
-    if not parsed_dates:
-        today = generation_now().date()
-        return [("Yesterday", today - timedelta(days=1)), ("Last week", today - timedelta(days=7)), ("Last month", today - timedelta(days=30))]
-    latest = max(parsed_dates)
-    available = sorted(set(parsed_dates))
-    targets = []
-    for label, days_back in (("Yesterday", 1), ("Last week", 7), ("Last month", 30)):
-        desired = latest - timedelta(days=days_back)
-        chosen = max((value for value in available if value <= desired), default=available[0])
-        targets.append((label, chosen))
-    return targets
-
-
-def prediction_lookback_panel(summary: dict, partner: dict) -> str:
-    if summary.get("source_label") != "event_csv" or not summary.get("events"):
-        return ""
-    rows = []
-    for label, target in lookback_targets(summary):
-        predictions = [
-            item for item in recurring_prediction_items_for_date(summary, target, limit=12)
-            if item.get("priority") == "High"
-        ]
-        hits = 0
-        location_hits = 0
-        for item in predictions:
-            route = item.get("route", "")
-            hour = item.get("hour", "")
-            if summary["date_route_hour_counts"].get((target.isoformat(), route, hour), 0):
-                hits += 1
-                stop_id = item.get("stop_id", "")
-                stop_name = item.get("stop_name", "")
-                if stop_id or stop_name:
-                    location_hits += int(bool(summary["date_route_hour_stop_counts"].get((target.isoformat(), route, hour, stop_id, stop_name), 0)))
-        total = len(predictions)
-        rate = f"{round((hits / total) * 100)}%" if total else "n/a"
-        location_note = f"{location_hits} also matched the same stop." if total else "No High Priority predictions were available."
-        rows.append([label, target.isoformat(), f"{hits} of {total}", rate, location_note])
-    return f"""
-<section class="panel">
-  <h2>Lookback</h2>
-  <p>Historical hit rate compares prior High Priority route/hour windows with observed bunching in the same route/hour window using the available export. Stop matching is exact when the predicted stop appears in the export; nearby-stop matching is not applied.</p>
-  {table("Prediction lookback", ["Period", "Date checked", "Route/hour hits", "Hit rate", "Location note"], rows, "No lookback rows are available.")}
-  <p class="map-note">This is a historical backtest hit rate, not model accuracy or real-time dispatch validation.</p>
-</section>
-""".strip()
 
 
 def madison_ab_overlap_panel(summary: dict) -> str:
@@ -3735,6 +3723,24 @@ def madison_prediction_styles() -> str:
 .prediction-table-filters button, .prediction-table-more { font: inherit; cursor: pointer; }
 .prediction-table-more { margin-top: 0.75rem; }
 .prediction-table-more[hidden] { display: none; }
+.prediction-view-controls {
+  display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: center;
+  padding: 0.7rem 0 0.4rem;
+}
+.prediction-view-controls label {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  min-height: 2.25rem; font-weight: 700; color: var(--navy);
+}
+.prediction-view-controls fieldset {
+  display: inline-flex; gap: 0.35rem; align-items: center;
+  border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem;
+  margin: 0; background: #ffffff;
+}
+.prediction-view-controls legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.prediction-view-controls fieldset label {
+  min-height: 2rem; padding: 0.3rem 0.55rem; border-radius: 4px; font-weight: 700;
+}
+.prediction-view-controls fieldset label:has(input:checked) { background: #e8f2f7; color: #12334f; }
 #prediction-map-list { max-height: 44rem; overflow-y: auto; }
 .prediction-map-list > .prediction-date-group { padding: 0; border: 0; background: none; }
 .prediction-date-group h3 { margin: 0.75rem 0 0.4rem; color: var(--navy); }
@@ -3763,20 +3769,24 @@ def prediction_section(partner: dict, summary: dict) -> str:
         if forecast is not None:
             return forecast_items_for_date(partner, target, limit, **options)
         return recurring_prediction_items_for_date(summary, target, limit, **options)
+    def default_prediction_items(items: list[dict]) -> list[dict]:
+        if partner["key"] != "madison-metro":
+            return items
+        return [item for item in items if str(item.get("route") or "") != MADISON_ROUTE_80]
 
-    next_hour_items = items_for(today, limit=4, only_hour=generated_at.hour)
+    next_hour_items = default_prediction_items(items_for(today, limit=4, only_hour=generated_at.hour))
     if (generated_at.minute or generated_at.second) and (next_hour_date, next_hour) != (today, generated_at.hour):
-        next_hour_items.extend(items_for(next_hour_date, limit=4, only_hour=next_hour))
-    rest_day_items = items_for(today, limit=8, min_hour=generated_at.hour)
+        next_hour_items.extend(default_prediction_items(items_for(next_hour_date, limit=4, only_hour=next_hour)))
+    rest_day_items = default_prediction_items(items_for(today, limit=8, min_hour=generated_at.hour))
     week_items = list(rest_day_items)
     for offset in range(1, (week_end - today).days + 1):
-        week_items.extend(items_for(today + timedelta(days=offset), limit=2))
+        week_items.extend(default_prediction_items(items_for(today + timedelta(days=offset), limit=2)))
     map_items = rest_day_items
     agency_name = partner["title"]
     top_route = summary["top_routes"][0][0] if summary["top_routes"] else "n/a"
     next_hour_label = f"{display_prediction_date(today)} {display_time(generated_at)} to {display_prediction_date(next_hour_date)} {display_time(next_hour_at)}"
     if forecast is not None:
-        active_items = [item for item in forecast["items"] if datetime.fromisoformat(item["window_end_utc"]) > generated_at.astimezone(timezone.utc)]
+        active_items = default_prediction_items([item for item in forecast["items"] if datetime.fromisoformat(item["window_end_utc"]) > generated_at.astimezone(timezone.utc)])
         top_route = max(active_items, key=lambda item: item["score"])["route"] if active_items else "n/a"
     rest_day_label = display_prediction_date(today)
     week_label = f"{display_prediction_date(today)}-{display_prediction_date(week_end)}"
@@ -3796,6 +3806,10 @@ def prediction_section(partner: dict, summary: dict) -> str:
     if forecast is not None:
         metadata = forecast["metadata"]
         methodology = f"Forecast issued {metadata['issued_at_utc']}; method: {metadata['method']}. Priority is relative, not a probability. Expected episodes estimate deduplicated trip pairs, not stop-level observations; mapped locations are representative."
+    route_payload = build_route_overlay_payload(
+        partner["key"],
+        include_madison_route80=partner["key"] == "madison-metro",
+    )
     return f"""
 <section class="section prediction-feature" aria-labelledby="prediction-heading">
   <h2 id="prediction-heading">Bus-Bunching Outlook</h2>
@@ -3809,7 +3823,7 @@ def prediction_section(partner: dict, summary: dict) -> str:
   </div>
 </section>
 
-{prediction_map_panel(partner, map_items, horizons, build_route_overlay_payload(partner['key'])["route_segments"] if dynamic else None)}
+{prediction_map_panel(partner, map_items, horizons, route_payload["route_segments"] if dynamic else None)}
 
 <section class="section two-col prediction-tables">
   {prediction_table(f"Next hour ({next_hour_label})", next_hour_items, "next-hour", partner["key"] == "madison-metro")}
@@ -3818,8 +3832,6 @@ def prediction_section(partner: dict, summary: dict) -> str:
 </section>
 
 <p id="forecast-status" class="map-note">{safe(methodology)}</p>
-
-{advanced_analytics_panel(partner)}
 """.strip()
 
 
@@ -3920,6 +3932,11 @@ def appalcart_game_day_section(summary: dict) -> str:
 
 def agency_csv_refresh_script(partner: dict) -> str:
     forecast = published_forecast(partner["key"])
+    route80_summary = None
+    if partner["key"] == "madison-metro":
+        route80_summary = event_summary_for_browser(
+            load_event_export(partner_event_path("madison-metro"), partner_key="madison-metro", scope="route_80")
+        )
     config = {
         "key": partner["key"],
         "title": partner["title"],
@@ -3930,6 +3947,9 @@ def agency_csv_refresh_script(partner: dict) -> str:
         "snapshotId": SNAPSHOT_ID,
         "forecastItems": forecast["items"] if forecast is not None else None,
         "forecastIssuedAt": forecast["metadata"]["issued_at_utc"] if forecast is not None else None,
+        "route80Summary": route80_summary,
+        "madisonPriorityTerms": list(MADISON_PRIORITY_TERMS),
+        "madisonTerminalTerms": MADISON_TERMINAL_TERMS,
     }
     return """
 <script>
@@ -4302,10 +4322,108 @@ def agency_csv_refresh_script(partner: dict) -> str:
   const routeSelection = document.getElementById("prediction-route-selection");
   const routeCheckboxes = Array.from(document.querySelectorAll("[data-prediction-route]"));
   const routeSegments = JSON.parse(document.getElementById("prediction-map-body")?.dataset.predictionRoutes || "[]");
+  const madisonRoute80Toggle = document.getElementById("madison-route80-toggle");
+  const madisonPredictionModes = Array.from(document.querySelectorAll('input[name="madison-prediction-mode"]'));
+  const route80Stats = config.route80Summary ? statsFromSummary(config.route80Summary) : null;
+  const isMadison = config.key === "madison-metro";
+  const route80Enabled = () => Boolean(isMadison && madisonRoute80Toggle?.checked);
+  const abCombinedEnabled = () => isMadison &&
+    (madisonPredictionModes.find((control) => control.checked)?.value === "ab-combined");
+  const mergeCountMap = (target, source) => {
+    for (const [key, value] of source.entries()) target.set(key, (target.get(key) || 0) + value);
+  };
+  const cloneStats = (stats) => ({
+    total: stats.total,
+    routes: new Set(stats.routes),
+    stops: new Set(stats.stops),
+    dates: new Set(stats.dates),
+    routeCounts: new Map(stats.routeCounts),
+    hourCounts: new Map(stats.hourCounts),
+    routeHourCounts: new Map(stats.routeHourCounts),
+    routeHourStops: new Map(stats.routeHourStops),
+    weekdayRouteHourCounts: new Map(stats.weekdayRouteHourCounts),
+    weekdayRouteHourStops: new Map(stats.weekdayRouteHourStops),
+    routeHourDates: new Map(Array.from(stats.routeHourDates.entries()).map(([key, dates]) => [key, new Set(dates)])),
+    weekdayRouteHourDates: new Map(Array.from(stats.weekdayRouteHourDates.entries()).map(([key, dates]) => [key, new Set(dates)])),
+    stopCounts: new Map(Array.from(stats.stopCounts.entries()).map(([key, stop]) => [key, { ...stop, routes: new Set(stop.routes) }]))
+  });
+  const mergeStats = (base, extra) => {
+    const merged = cloneStats(base);
+    if (!extra) return merged;
+    merged.total += extra.total;
+    ["routes", "stops", "dates"].forEach((key) => extra[key].forEach((value) => merged[key].add(value)));
+    ["routeCounts", "hourCounts", "routeHourCounts", "routeHourStops", "weekdayRouteHourCounts", "weekdayRouteHourStops"].forEach((key) => {
+      mergeCountMap(merged[key], extra[key]);
+    });
+    ["routeHourDates", "weekdayRouteHourDates"].forEach((key) => {
+      for (const [windowKey, dates] of extra[key].entries()) {
+        const mergedDates = merged[key].get(windowKey) || new Set();
+        dates.forEach((value) => mergedDates.add(value));
+        merged[key].set(windowKey, mergedDates);
+      }
+    });
+    for (const [key, stop] of extra.stopCounts.entries()) {
+      const current = merged.stopCounts.get(key);
+      if (current) {
+        current.count += stop.count;
+        stop.routes.forEach((route) => current.routes.add(route));
+      } else {
+        merged.stopCounts.set(key, { ...stop, routes: new Set(stop.routes) });
+      }
+    }
+    return merged;
+  };
+  const activePredictionStats = (stats) => route80Enabled() ? mergeStats(stats, route80Stats) : stats;
+  const isRoute80Item = (item) => String(item.route || "") === "80";
+  const includesAny = (text, terms) => terms.some((term) => text.includes(term));
+  const isMadisonPriorityItem = (item) => {
+    const route = String(item.route || "");
+    const location = String(item.location || item.stopName || "").toLowerCase();
+    return ["A", "B"].includes(route) && includesAny(location, config.madisonPriorityTerms || []);
+  };
+  const isMadisonTerminalItem = (item) => {
+    const route = String(item.route || "");
+    const location = String(item.location || item.stopName || "").toLowerCase();
+    return includesAny(location, (config.madisonTerminalTerms || {})[route] || []);
+  };
+  const combineAbItems = (items) => {
+    const candidates = items.filter((item) => isMadisonPriorityItem(item) && !isMadisonTerminalItem(item));
+    const groups = new Map();
+    candidates.forEach((item) => {
+      const key = [item.date || item.day, item.hour, item.stopId || item.location].join(SEP);
+      const current = groups.get(key) || { ...item, routes: new Set(), count: 0, score: 0 };
+      current.routes.add(item.route);
+      current.count += Number(item.count || 0);
+      current.score = Math.max(current.score, Number(item.score || 0));
+      current.priority = priority(current.score);
+      current.scoreLabel = `${current.score}/100`;
+      groups.set(key, current);
+    });
+    const shared = Array.from(groups.values()).filter((item) => item.routes.size > 1);
+    const source = shared.length ? shared : candidates;
+    return source.map((item) => ({
+      ...item,
+      route: item.routes?.size > 1 ? "A+B" : "A/B",
+      evidence: item.routes?.size > 1 ? "Shared A/B hotspot" : "A/B shared corridor",
+      score: Math.max(70, Number(item.score || 0)),
+      scoreLabel: `${Math.max(70, Number(item.score || 0))}/100`,
+      priority: priority(Math.max(70, Number(item.score || 0)))
+    })).sort((left, right) => (right.score - left.score) || (right.count - left.count));
+  };
+  const predictionViewItems = (items) => {
+    let visible = isMadison && !route80Enabled() ? items.filter((item) => !isRoute80Item(item)) : [...items];
+    if (abCombinedEnabled()) visible = combineAbItems(visible);
+    return visible;
+  };
+  const predictionViewSegments = (segments) => {
+    let visible = isMadison && !route80Enabled() ? segments.filter((segment) => segment.route !== "80") : segments;
+    if (abCombinedEnabled()) visible = visible.filter((segment) => ["A", "B"].includes(segment.route));
+    return visible;
+  };
   const visibleRouteSegments = () => {
     if (!routesToggle?.checked) return [];
     const selected = new Set(routeCheckboxes.filter((checkbox) => checkbox.checked).map((checkbox) => checkbox.value));
-    return routeSegments.filter((segment) => selected.has(segment.route));
+    return predictionViewSegments(routeSegments.filter((segment) => selected.has(segment.route)));
   };
 
   const markerRadius = (score) => Math.max(7, Math.min(22, 7 + Number(score || 0) / 100 * 15));
@@ -4526,35 +4644,6 @@ def agency_csv_refresh_script(partner: dict) -> str:
     activate(initial, false);
   };
 
-  const initHistoryTabs = () => {
-    const buttons = Array.from(document.querySelectorAll("[data-history-tab-target]"));
-    const panels = Array.from(document.querySelectorAll("[data-history-tab-panel]"));
-    if (!buttons.length || !panels.length) return;
-    const activate = (target) => {
-      buttons.forEach((button) => {
-        const selected = button.dataset.historyTabTarget === target;
-        button.setAttribute("aria-selected", selected ? "true" : "false");
-        button.tabIndex = selected ? 0 : -1;
-      });
-      panels.forEach((panel) => {
-        panel.hidden = panel.dataset.historyTabPanel !== target;
-      });
-    };
-    buttons.forEach((button) => {
-      button.addEventListener("click", () => activate(button.dataset.historyTabTarget));
-      button.addEventListener("keydown", (event) => {
-        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-        event.preventDefault();
-        const index = buttons.indexOf(button);
-        const direction = event.key === "ArrowRight" ? 1 : -1;
-        const next = buttons[(index + direction + buttons.length) % buttons.length];
-        next.focus();
-        activate(next.dataset.historyTabTarget);
-      });
-    });
-    activate("observed-patterns");
-  };
-
   const renderRows = (bodyId, rows, colspan, empty) => {
     const body = document.getElementById(bodyId);
     if (!body) return;
@@ -4638,16 +4727,13 @@ def agency_csv_refresh_script(partner: dict) -> str:
   const refreshPage = (stats) => {
     const dates = Array.from(stats.dates).sort();
     const dateRange = dates.length > 1 ? `${dates[0]} to ${dates[dates.length - 1]}` : (dates[0] || "No observations yet");
-    const topRoute = config.forecastItems !== null
-      ? config.forecastItems.filter((item) => new Date(item.window_end_utc).getTime() > Date.now()).sort((left, right) => right.score - left.score)[0]?.route || "n/a"
-      : Array.from(stats.routeCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || "n/a";
+    const predictionStats = activePredictionStats(stats);
 
     setText("metric-total-obs", formatNumber(stats.total));
     setText("metric-status", stats.total ? "Prediction ready" : "No observations");
     setText("metric-date-range", dateRange);
     setText("metric-stops", formatNumber(stats.stops.size));
     setText("metric-routes", `${formatNumber(stats.routes.size)} routes affected`);
-    setText("pred-top-route", topRoute);
     setText("pred-history-range", dateRange);
 
     const instant = new Date();
@@ -4672,41 +4758,55 @@ def agency_csv_refresh_script(partner: dict) -> str:
     setText("pred-rest-day-title", `Rest of day (${restDayText}, from ${timeLabel(today)})`);
     setText("pred-week-title", `Rest of week (${weekText})`);
 
-    const nextHourItems = predictionItemsForDate(stats, today, { limit: 4, onlyHour: today.getUTCHours() });
+    const nextHourItems = predictionItemsForDate(predictionStats, today, { limit: 4, onlyHour: today.getUTCHours() });
     if ((today.getUTCMinutes() || today.getUTCSeconds()) && (nextHourAt.getUTCDate() !== today.getUTCDate() || nextHour !== today.getUTCHours())) {
-      nextHourItems.push(...predictionItemsForDate(stats, nextHourAt, { limit: 4, onlyHour: nextHour }));
+      nextHourItems.push(...predictionItemsForDate(predictionStats, nextHourAt, { limit: 4, onlyHour: nextHour }));
     }
-    const restDayItems = predictionItemsForDate(stats, today, { limit: 8, minHour: today.getUTCHours() });
+    const restDayItems = predictionItemsForDate(predictionStats, today, { limit: 8, minHour: today.getUTCHours() });
     const weekItems = [...restDayItems];
     for (let offset = 1; offset <= remainingDays; offset += 1) {
       const target = new Date(today);
       target.setUTCDate(target.getUTCDate() + offset);
-      weekItems.push(...predictionItemsForDate(stats, target, { limit: 2 }));
+      weekItems.push(...predictionItemsForDate(predictionStats, target, { limit: 2 }));
     }
-    if (config.concisePredictions) {
-      const tableNextHour = predictionItemsForDate(stats, today, { limit: Infinity, onlyHour: today.getUTCHours() });
-      if ((today.getUTCMinutes() || today.getUTCSeconds()) && (nextHourAt.getUTCDate() !== today.getUTCDate() || nextHour !== today.getUTCHours())) {
-        tableNextHour.push(...predictionItemsForDate(stats, nextHourAt, { limit: Infinity, onlyHour: nextHour }));
+    const viewNextHourItems = predictionViewItems(nextHourItems);
+    const viewRestDayItems = predictionViewItems(restDayItems);
+    const viewWeekItems = predictionViewItems(weekItems);
+    const topRouteFromView = (items) => {
+      if (items.length) {
+        const routeScores = new Map();
+        items.forEach((item) => routeScores.set(item.route, Math.max(routeScores.get(item.route) || 0, Number(item.score || 0))));
+        return Array.from(routeScores.entries()).sort((left, right) => right[1] - left[1])[0]?.[0] || "n/a";
       }
-      const tableRestDay = predictionItemsForDate(stats, today, { limit: Infinity, minHour: today.getUTCHours() });
+      return Array.from(predictionStats.routeCounts.entries())
+        .filter(([route]) => (route80Enabled() || route !== "80") && (!abCombinedEnabled() || ["A", "B"].includes(route)))
+        .sort((a, b) => b[1] - a[1])[0]?.[0] || "n/a";
+    };
+    setText("pred-top-route", topRouteFromView(viewRestDayItems.length ? viewRestDayItems : viewWeekItems));
+    if (config.concisePredictions) {
+      const tableNextHour = predictionItemsForDate(predictionStats, today, { limit: Infinity, onlyHour: today.getUTCHours() });
+      if ((today.getUTCMinutes() || today.getUTCSeconds()) && (nextHourAt.getUTCDate() !== today.getUTCDate() || nextHour !== today.getUTCHours())) {
+        tableNextHour.push(...predictionItemsForDate(predictionStats, nextHourAt, { limit: Infinity, onlyHour: nextHour }));
+      }
+      const tableRestDay = predictionItemsForDate(predictionStats, today, { limit: Infinity, minHour: today.getUTCHours() });
       const tableWeek = [...tableRestDay];
       for (let offset = 1; offset <= remainingDays; offset += 1) {
         const target = new Date(today);
         target.setUTCDate(target.getUTCDate() + offset);
-        tableWeek.push(...predictionItemsForDate(stats, target, { limit: Infinity }));
+        tableWeek.push(...predictionItemsForDate(predictionStats, target, { limit: Infinity }));
       }
-      updatePredictionTable("next-hour", tableNextHour);
-      updatePredictionTable("rest-day", tableRestDay);
-      updatePredictionTable("week", tableWeek);
+      updatePredictionTable("next-hour", predictionViewItems(tableNextHour));
+      updatePredictionTable("rest-day", predictionViewItems(tableRestDay));
+      updatePredictionTable("week", predictionViewItems(tableWeek));
     } else {
-      renderRows("pred-next-hour-body", itemRows(nextHourItems), 7, "No forecast windows for this period.");
-      renderRows("pred-rest-day-body", itemRows(restDayItems), 7, "No forecast windows for this period.");
-      renderRows("pred-week-body", itemRows(weekItems), 7, "No forecast windows for this period.");
+      renderRows("pred-next-hour-body", itemRows(viewNextHourItems), 7, "No forecast windows for this period.");
+      renderRows("pred-rest-day-body", itemRows(viewRestDayItems), 7, "No forecast windows for this period.");
+      renderRows("pred-week-body", itemRows(viewWeekItems), 7, "No forecast windows for this period.");
     }
     predictionHorizons = {
-      "next-hour": { items: nextHourItems, label: `Next hour: ${nextHourText}` },
-      "rest-day": { items: restDayItems, label: `Rest of the day: ${restDayText}, from ${timeLabel(today)}` },
-      "rest-week": { items: weekItems, label: `Rest of the week: ${weekText} (through Sunday)` }
+      "next-hour": { items: viewNextHourItems, label: `Next hour: ${nextHourText}` },
+      "rest-day": { items: viewRestDayItems, label: `Rest of the day: ${restDayText}, from ${timeLabel(today)}` },
+      "rest-week": { items: viewWeekItems, label: `Rest of the week: ${weekText} (through Sunday)` }
     };
     renderSelectedHorizon();
 
@@ -4718,6 +4818,11 @@ def agency_csv_refresh_script(partner: dict) -> str:
   };
 
   let currentStats = null;
+  const refreshCurrentView = () => {
+    if (currentStats) refreshPage(currentStats);
+  };
+  madisonRoute80Toggle?.addEventListener("change", refreshCurrentView);
+  madisonPredictionModes.forEach((control) => control.addEventListener("change", refreshCurrentView));
   const updateFromRows = (rows) => {
     const stats = buildStats(rows);
     currentStats = stats;
@@ -4739,7 +4844,6 @@ def agency_csv_refresh_script(partner: dict) -> str:
   };
   setInterval(checkSnapshot, 300000);
   initTabs();
-  initHistoryTabs();
   const initialMapBody = document.getElementById("prediction-map-body");
   if (initialMapBody?.dataset.initialPredictionMap) {
     try {
@@ -5060,7 +5164,6 @@ def agency_page(data, partner) -> str:
         summary["top_stops"][:8],
         "No stop-level bus-bunching locations are available for this agency in the current files.",
     )
-    lookback_panel = prediction_lookback_panel(summary, partner)
     madison_operational_panels = ""
     if partner["key"] == "madison-metro" and uses_event_export:
         madison_operational_panels = f"""
@@ -5133,14 +5236,6 @@ def agency_page(data, partner) -> str:
     </section>
 
     <section id="panel-historical-data" class="tab-panel" role="tabpanel" aria-labelledby="tab-historical-data" data-tab-panel="historical-data" hidden>
-      <section class="section" aria-label="Historical data subtabs">
-        <div class="tab-list subtab-list" role="tablist" aria-label="Historical data views">
-          <button class="tab-button" id="tab-observed-patterns" type="button" role="tab" aria-controls="panel-observed-patterns" aria-selected="true" data-history-tab-target="observed-patterns">Observed Patterns</button>
-          <button class="tab-button" id="tab-lookback" type="button" role="tab" aria-controls="panel-lookback" aria-selected="false" data-history-tab-target="lookback">Lookback</button>
-        </div>
-      </section>
-
-      <section id="panel-observed-patterns" class="history-tab-panel" role="tabpanel" aria-labelledby="tab-observed-patterns" data-history-tab-panel="observed-patterns">
       <section class="section metrics-grid" aria-label="Agency metrics">
         {metric("Status", status_text, partner["label"], value_id="metric-status")}
         {metric("Service routes", fmt_int(summary["routes"]), "GTFS routes in the local feed")}
@@ -5166,13 +5261,6 @@ def agency_page(data, partner) -> str:
 
       {game_day_context}
       {madison_operational_panels}
-      </section>
-
-      <section id="panel-lookback" class="history-tab-panel" role="tabpanel" aria-labelledby="tab-lookback" data-history-tab-panel="lookback" hidden>
-        <section class="section">
-          {lookback_panel}
-        </section>
-      </section>
     </section>
   </div>
 </main>
@@ -5298,7 +5386,7 @@ def index_page(data) -> str:
         status_class = "profile" if summary["events"] == 0 else ""
         status_text = "Prediction" if summary["events"] else "Open"
         card_note = (
-            "Prioritized bus-bunching watchlist, observed patterns, and interactive maps."
+            "Prediction watchlist, observed patterns, and maps."
             if summary["events"]
             else "Agency profile and context."
         )
@@ -5319,7 +5407,7 @@ def index_page(data) -> str:
     <div class="hero-content">
       <p class="eyebrow">IP3</p>
       <h1>Bus-Bunching Prediction Prototype</h1>
-      <p>Select a partner agency to review the prediction watchlist, supporting observations, and interactive location maps.</p>
+      <p>Select an agency to review priority windows, observed patterns, and maps.</p>
     </div>
   </div>
 </section>
