@@ -38,6 +38,7 @@ GOLD = "#c99a2e"
 GRID = "#d9d9d9"
 TEXT = "#222222"
 DEFAULT_DATABRICKS_PROJECT_ROOT = "/Workspace/Shared/IP3/fta"
+SCHOOL_TRIPPER_ROUTES = {"60", "61", "62", "63", "64"}
 
 
 def is_databricks_runtime() -> bool:
@@ -149,6 +150,19 @@ def clean_events(events_csv: Path) -> pd.DataFrame:
     df["route_direction"] = (
         df["route_label"].astype(str) + " dir " + df["direction_id"].astype(str)
     )
+    route_label = df["route_label"].astype(str).str.strip()
+    headway_source = (
+        df["headway_source"].astype(str).str.lower().str.strip()
+        if "headway_source" in df.columns
+        else pd.Series([""] * len(df), index=df.index)
+    )
+    df = df[
+        ~route_label.isin(SCHOOL_TRIPPER_ROUTES)
+        & (route_label != "80")
+        & (headway_source != "default")
+    ].copy()
+    if df.empty:
+        raise ValueError(f"{events_csv} has no Madison operational-scope events to visualize.")
     df["hour_num"] = df["event_hour"].astype(str).str.slice(0, 2).astype(int)
     df["stop_lat_num"] = pd.to_numeric(df["stop_lat"], errors="coerce")
     df["stop_lon_num"] = pd.to_numeric(df["stop_lon"], errors="coerce")
