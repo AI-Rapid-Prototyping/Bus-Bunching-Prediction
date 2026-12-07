@@ -409,6 +409,263 @@ def predict_events_for_dates(
 
 
 # ---------------------------------------------------------------------------
+# Dashboard model v2 (mirrors current madison-metro.html, ported 2026-12-07)
+#   * Data source: embedded <script id="madison-metro-event-summary"> (what the
+#     dashboard itself uses); falls back to event-history JSON / CSV rows.
+#   * Excludes school routes 60-64, Route 80, and default-headway rows before scoring.
+#   * Recency weighting (21-day half-life, 2 active weeks, drop after 28 days).
+#   * Pilot adjustments: Route B x1.25; Routes A/B at Capitol Square / E Washington
+#     floored at 70 (High); A/B terminal locations capped at 44.
+# ---------------------------------------------------------------------------
+
+SCHOOL_ROUTE_LABELS = frozenset({"60", "61", "62", "63", "64"})
+RECENCY_HALF_LIFE_DAYS = 21
+RECENCY_REQUIRED_ACTIVE_WEEKS = 2
+RECENCY_MINIMUM_EVENTS = 2
+RECENCY_INACTIVE_DROP_DAYS = 28
+PRIORITY_LOCATION_TERMS = ("capitol", "e washington", "east washington")
+TERMINAL_LOCATION_TERMS = {
+    "B": ("fish hatchery", "caddis", "traceway", "troy", "green", "knutson"),
+    "A": ("westfield", "mineral point"),
+}
+SUMMARY_SEP = "\x1f"
+
+
+def hour_from_text(value: object) -> int | None:
+    match = re.match(r"^(\d{1,2})", str(value or "").strip())
+    if not match:
+        return None
+    hour = int(match.group(1))
+    return hour if 0 <= hour <= 23 else None
+
+
+def empty_dashboard_stats() -> dict:
+    return {
+        "total": 0,
+        "weekday_route_hour_counts": Counter(),
+        "weekday_route_hour_stops": Counter(),
+        "route_hour_counts": Counter(),
+        "route_hour_stops": Counter(),
+        "weekday_route_hour_dates": {},
+        "route_hour_dates": {},
+    }
+
+
+def stats_from_summary(summary: dict) -> dict:
+    """Replicate statsFromSummary() for the dashboard's embedded event summary."""
+    stats = empty_dashboard_stats()
+    stats["total"] = int(summary.get("total") or 0)
+
+    def entries(name: str):
+        for key, value in summary.get(name) or []:
+            yield str(key).split(SUMMARY_SEP), value
+
+    for parts, count in entries("weekdayRouteHourCounts"):
+        hour = hour_from_text(parts[2]) if len(parts) >= 3 else None
+        if hour is not None:
+            stats["weekday_route_hour_counts"][(parts[0], parts[1], hour)] += int(count)
+    for parts, count in entries("weekdayRouteHourStops"):
+        hour = hour_from_text(parts[2]) if len(parts) >= 5 else None
+        if hour is not None:
+            key = (parts[0], parts[1], hour, parts[3], SUMMARY_SEP.join(parts[4:]))
+            stats["weekday_route_hour_stops"][key] += int(count)
+    for parts, count in entries("routeHourCounts"):
+        hour = hour_from_text(parts[1]) if len(parts) >= 2 else None
+        if hour is not None:
+            stats["route_hour_counts"][(parts[0], hour)] += int(count)
+    for parts, count in entries("routeHourStops"):
+        hour = hour_from_text(parts[1]) if len(parts) >= 4 else None
+        if hour is not None:
+            key = (parts[0], hour, parts[2], SUMMARY_SEP.join(parts[3:]))
+            stats["route_hour_stops"][key] += int(count)
+    for parts, dates in entries("weekdayRouteHourDates"):
+        hour = hour_from_text(parts[2]) if len(parts) >= 3 else None
+        if hour is not None:
+            stats["weekday_route_hour_dates"].setdefault((parts[0], parts[1], hour), set()).update(dates)
+    for parts, dates in entries("routeHourDates"):
+        hour = hour_from_text(parts[1]) if len(parts) >= 2 else None
+        if hour is not None:
+            stats["route_hour_dates"].setdefault((parts[0], hour), set()).update(dates)
+    return stats
+
+
+def madison_row_scope(route: str, headway_source: str) -> str:
+    """Replicate madisonRowScope() from madison-metro.html."""
+    if route in SCHOOL_ROUTE_LABELS:
+        return "school_route_excluded"
+    if route == "80":
+        return "route_80_separated"
+    if headway_source.strip().lower() == "default":
+        return "default_headway_excluded"
+    return "operational"
+
+
+def stats_from_rows(history_df: pd.DataFrame) -> dict:
+    """Replicate buildStats() (operational rows only) from raw event rows."""
+    stats = empty_dashboard_stats()
+    if "headway_source" not in history_df.columns:
+        history_df = history_df.assign(headway_source="")
+    for row in history_df.itertuples(index=False):
+        route = str(getattr(row, "route_label", "") or "").strip()
+        if madison_row_scope(route, str(getattr(row, "headway_source", "") or "")) != "operational":
+            continue
+        stop_id = str(getattr(row, "stop_id", "") or "").strip()
+        stop_name = str(getattr(row, "stop_name", "") or stop_id or "Stop").strip()
+        hour = hour_from_text(getattr(row, "event_hour", ""))
+        event_date = str(getattr(row, "event_date", "") or "").strip()[:10]
+        try:
+            weekday = datetime.strptime(event_date, "%Y-%m-%d").strftime("%A")
+        except ValueError:
+            continue
+        if not route or not stop_id or hour is None:
+            continue
+        stats["total"] += 1
+        stats["route_hour_counts"][(route, hour)] += 1
+        stats["route_hour_stops"][(route, hour, stop_id, stop_name)] += 1
+        stats["weekday_route_hour_counts"][(weekday, route, hour)] += 1
+        stats["weekday_route_hour_stops"][(weekday, route, hour, stop_id, stop_name)] += 1
+        stats["route_hour_dates"].setdefault((route, hour), set()).add(event_date)
+        stats["weekday_route_hour_dates"].setdefault((weekday, route, hour), set()).add(event_date)
+    return stats
+
+
+def load_dashboard_stats(dashboard_url: str, csv_path: Path) -> tuple[dict, str]:
+    """Load prediction stats the same way the dashboard does (embedded summary first)."""
+    dashboard_url = (dashboard_url or "").strip()
+    if dashboard_url:
+        try:
+            html_text = fetch_text(dashboard_url)
+            for script_id, builder in (
+                ("madison-metro-event-summary", lambda data: stats_from_summary(data)),
+                ("madison-metro-event-history", lambda data: stats_from_rows(normalize_dataframe(pd.DataFrame(data)))),
+            ):
+                match = re.search(
+                    rf'<script[^>]*id=["\']{script_id}["\'][^>]*>(.*?)</script>',
+                    html_text,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
+                if match:
+                    return builder(json.loads(match.group(1).strip())), f"{dashboard_url}#{script_id}"
+            print(f"No embedded summary/history found in {dashboard_url}; falling back to CSV rows.")
+        except Exception as err:
+            print(f"Dashboard HTML unavailable ({err}); falling back to CSV rows.")
+    history_df, source_used = load_historical_rows(dashboard_url, csv_path)
+    return stats_from_rows(history_df), source_used
+
+
+def recency_adjustment(dates: Iterable[str] | None, target_date, count: int) -> tuple[float, int | None, bool]:
+    """Replicate recencyAdjustment(): returns (weight, days_since, inactive)."""
+    parsed = []
+    for value in dates or []:
+        try:
+            parsed.append(datetime.strptime(str(value)[:10], "%Y-%m-%d").date())
+        except ValueError:
+            pass
+    if not parsed:
+        return 1.0, None, False
+    days_since = max(0, (target_date - max(parsed)).days)
+    active_weeks = len({d.isocalendar()[:2] for d in parsed})
+    if days_since > RECENCY_INACTIVE_DROP_DAYS:
+        return 0.0, days_since, True
+    weight = (0.5 ** (days_since / RECENCY_HALF_LIFE_DAYS)) * min(
+        1.0, active_weeks / RECENCY_REQUIRED_ACTIVE_WEEKS
+    )
+    if count < RECENCY_MINIMUM_EVENTS:
+        weight *= 0.5
+    return weight, days_since, False
+
+
+def predict_events_from_dashboard_stats(
+    stats: dict,
+    target_dates: list[datetime],
+    timezone_name: str,
+) -> pd.DataFrame:
+    """Replicate predictionItemsForDate() (no display limit), sorted chronologically."""
+    tz = ZoneInfo(timezone_name)
+    rows: list[dict] = []
+
+    for target in target_dates:
+        weekday = target.strftime("%A")
+        date_str = target.strftime("%Y-%m-%d")
+        target_date = target.date()
+
+        basis = "same weekday history"
+        date_lookup = stats["weekday_route_hour_dates"]
+        candidates = [
+            ((day, route, hour), route, hour, count)
+            for (day, route, hour), count in stats["weekday_route_hour_counts"].items()
+            if day == weekday
+        ]
+        maximum = max([1, *stats["weekday_route_hour_counts"].values()])
+        if not candidates:
+            basis = "all recent history"
+            date_lookup = stats["route_hour_dates"]
+            candidates = [
+                ((route, hour), route, hour, count)
+                for (route, hour), count in stats["route_hour_counts"].items()
+            ]
+            maximum = max([1, *stats["route_hour_counts"].values()])
+
+        for date_key, route, hour, count in candidates:
+            weight, days_since, inactive = recency_adjustment(date_lookup.get(date_key), target_date, count)
+            if inactive:
+                continue
+            score = min(100, max(1, js_round((count / maximum) * 100 * weight)))
+            if count < RECENCY_MINIMUM_EVENTS:
+                score = min(score, 44)
+
+            stop_id, stop_name, _ = top_location_for_window(stats, weekday, route, hour)
+            location_text = (
+                f"{stop_name} [{stop_id}]" if stop_id or stop_name != "Location varies" else "Location varies"
+            ).lower()
+            is_priority_location = route in ("A", "B") and any(
+                term in location_text for term in PRIORITY_LOCATION_TERMS
+            )
+            if route == "B":
+                score = min(100, js_round(score * 1.25))
+            if is_priority_location:
+                score = min(100, max(70, js_round(score * 1.35)))
+            if route in TERMINAL_LOCATION_TERMS and any(
+                term in location_text for term in TERMINAL_LOCATION_TERMS[route]
+            ):
+                score = min(44, js_round(score * 0.35))
+
+            evidence = "Recurring pattern" if count >= RECENCY_MINIMUM_EVENTS else "Monitor"
+            if days_since is not None and days_since <= 7:
+                evidence = "Recently observed"
+            if is_priority_location:
+                evidence = "Pilot focus"
+
+            event_dt = datetime(target.year, target.month, target.day, hour, 0, 0, tzinfo=tz)
+            rows.append(
+                {
+                    "event_time_local": event_dt,
+                    "event_date": date_str,
+                    "route_id": route,
+                    "route_label": route,
+                    "stop_id": stop_id,
+                    "stop_name": stop_name,
+                    "priority": priority_for_score(score),
+                    "score": score,
+                    "count": count,
+                    "score_label": f"{score}/100",
+                    "evidence": f"{evidence}; {count} obs; {basis} ({weekday})",
+                    "event_key": f"pred|{event_dt.strftime('%Y-%m-%dT%H:%M:%S%z')}|{route}|{stop_id}",
+                }
+            )
+
+    columns = [
+        "event_time_local", "event_date", "route_id", "route_label", "stop_id", "stop_name",
+        "priority", "score", "count", "score_label", "evidence", "event_key",
+    ]
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    return pd.DataFrame(rows, columns=columns).sort_values(
+        ["event_time_local", "score", "route_label"], ascending=[True, False, True]
+    )
+
+
+# ---------------------------------------------------------------------------
 # SQLite dedupe state
 # ---------------------------------------------------------------------------
 
@@ -984,12 +1241,12 @@ def main() -> int:
     ZoneInfo(timezone_name)
     now_local = datetime.now(ZoneInfo(timezone_name))
 
-    history_df, source_used = load_historical_rows(args.dashboard_url, csv_path)
+    stats, source_used = load_dashboard_stats(args.dashboard_url, csv_path)
     target_dates = [now_local, now_local + timedelta(days=1)]
-    all_events = predict_events_for_dates(history_df, target_dates, timezone_name)
+    all_events = predict_events_from_dashboard_stats(stats, target_dates, timezone_name)
     events = all_events[all_events["priority"] == "High"].copy()
     print(
-        f"Loaded {len(history_df)} historical rows from {source_used}; "
+        f"Loaded {stats['total']} operational observations from {source_used}; "
         f"generated {len(all_events)} predicted hotspots ({len(events)} High priority)."
     )
 
