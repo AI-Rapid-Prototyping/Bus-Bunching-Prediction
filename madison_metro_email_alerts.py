@@ -781,6 +781,8 @@ def pluralize(count: int, word: str) -> str:
 
 def event_fields(row: pd.Series) -> dict[str, str]:
     route_label = str(row.get("route_label", "")).strip() or str(row.get("route_id", "")).strip()
+    direction_raw = row.get("direction_id", "")
+    direction = "" if pd.isna(direction_raw) else str(direction_raw).strip()
     stop_name = str(row.get("stop_name", "")).strip()
     stop_id = str(row.get("stop_id", "")).strip()
     priority = str(row.get("priority", "")).strip()
@@ -801,7 +803,11 @@ def event_fields(row: pd.Series) -> dict[str, str]:
 
     return {
         "time": format_time(row["event_time_local"]),
-        "route": f"Route {route_label}",
+        "route": (
+            f"Route {route_label} (Direction {direction})"
+            if direction and direction.lower() != "nan"
+            else f"Route {route_label}"
+        ),
         "stop": stop_label,
         "priority": priority_display,
         "priority_level": priority.lower(),

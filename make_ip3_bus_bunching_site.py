@@ -91,6 +91,7 @@ def published_forecast(partner_key: str) -> dict | None:
             "route": row["route_label"], "hour": local.strftime("%H:00"),
             "location": row.get("stop_name") or "Location varies", "stop_id": row.get("stop_id", ""),
             "stop_name": row.get("stop_name", ""), "lat": latitude, "lon": longitude,
+            "direction_id": str(row.get("direction_id", "")).strip(),
             "priority": prediction_priority(round(score)), "score": round(score), "score_label": f"{round(score)}/100",
             "evidence": "Published forecast", "count": expected,
             "window_start_utc": row["window_start_utc"], "window_end_utc": row["window_end_utc"],
@@ -250,8 +251,10 @@ def empty_stats() -> dict:
         "route_direction_counts": Counter(),
         "route_hour_counts": Counter(),
         "route_hour_stop_counts": Counter(),
+        "route_hour_stop_direction_counts": Counter(),
         "weekday_route_hour_counts": Counter(),
         "weekday_route_hour_stop_counts": Counter(),
+        "weekday_route_hour_stop_direction_counts": Counter(),
         "route_hour_dates": defaultdict(set),
         "weekday_route_hour_dates": defaultdict(set),
         "route_stop_counts": Counter(),
@@ -426,6 +429,12 @@ def add_event_row(stats: dict, row: dict, routes: dict | None = None) -> None:
     direction = str(row.get("direction_id") or "").strip()
     if route_label and direction:
         stats["route_direction_counts"][(route_label, direction)] += 1
+    if route_label and hour and (stop_id or stop_name) and direction:
+        stop_name_or_id = stop_name or stop_id
+        stats["route_hour_stop_direction_counts"][(route_label, hour, stop_id, stop_name_or_id, direction)] += 1
+        stats["weekday_route_hour_stop_direction_counts"][
+            (weekday, route_label, hour, stop_id, stop_name_or_id, direction)
+        ] += 1
     if route_label and (stop_id or stop_name):
         stats["route_stop_counts"][(route_label, stop_id, stop_name or stop_id)] += 1
 
@@ -499,8 +508,10 @@ def event_summary_for_browser(stats: dict) -> dict:
     for browser_key, stats_key in (
         ("routeHourCounts", "route_hour_counts"),
         ("routeHourStops", "route_hour_stop_counts"),
+        ("routeHourStopDirections", "route_hour_stop_direction_counts"),
         ("weekdayRouteHourCounts", "weekday_route_hour_counts"),
         ("weekdayRouteHourStops", "weekday_route_hour_stop_counts"),
+        ("weekdayRouteHourStopDirections", "weekday_route_hour_stop_direction_counts"),
     ):
         summary[browser_key] = [
             [separator.join(key), count] for key, count in stats[stats_key].items()
@@ -4078,8 +4089,10 @@ def agency_csv_refresh_script(partner: dict) -> str:
       stopCounts: new Map(),
       routeHourCounts: new Map(),
       routeHourStops: new Map(),
+      routeHourStopDirections: new Map(),
       weekdayRouteHourCounts: new Map(),
       weekdayRouteHourStops: new Map(),
+      weekdayRouteHourStopDirections: new Map(),
       routeHourDates: new Map(),
       weekdayRouteHourDates: new Map()
     };
@@ -4088,6 +4101,7 @@ def agency_csv_refresh_script(partner: dict) -> str:
       const route = String(row.route_label || "").trim();
       const stopId = String(row.stop_id || "").trim();
       const stopName = String(row.stop_name || stopId || "Stop").trim();
+      const directionId = String(row.direction_id || "").trim();
       const hour = normalizeHour(row.event_hour);
       const parsedDate = parseDate(row.event_date);
       if (!route || !stopId || !parsedDate || !hour) throw new Error("The event CSV contains an invalid observation.");
@@ -4115,6 +4129,7 @@ def agency_csv_refresh_script(partner: dict) -> str:
       if (hour) {
         addCount(stats.routeHourCounts, [route, hour].join(SEP));
         addCount(stats.routeHourStops, [route, hour, stopId, stopName].join(SEP));
+        if (directionId) addCount(stats.routeHourStopDirections, [route, hour, stopId, stopName, directionId].join(SEP));
       }
       if (parsedDate) {
         stats.dates.add(row.event_date);
@@ -4122,6 +4137,7 @@ def agency_csv_refresh_script(partner: dict) -> str:
         if (hour) {
           addCount(stats.weekdayRouteHourCounts, [weekday, route, hour].join(SEP));
           addCount(stats.weekdayRouteHourStops, [weekday, route, hour, stopId, stopName].join(SEP));
+          if (directionId) addCount(stats.weekdayRouteHourStopDirections, [weekday, route, hour, stopId, stopName, directionId].join(SEP));
           addDate(stats.routeHourDates, [route, hour].join(SEP), row.event_date);
           addDate(stats.weekdayRouteHourDates, [weekday, route, hour].join(SEP), row.event_date);
         }
@@ -4134,7 +4150,7 @@ def agency_csv_refresh_script(partner: dict) -> str:
     const stats = buildStats([]);
     stats.total = summary.total;
     for (const key of ["routes", "stops", "dates"]) stats[key] = new Set(summary[key]);
-    for (const key of ["routeCounts", "hourCounts", "routeHourCounts", "routeHourStops", "weekdayRouteHourCounts", "weekdayRouteHourStops"]) {
+    for (const key of ["routeCounts", "hourCounts", "routeHourCounts", "routeHourStops", "routeHourStopDirections", "weekdayRouteHourCounts", "weekdayRouteHourStops", "weekdayRouteHourStopDirections"]) {
       stats[key] = new Map(summary[key]);
     }
     for (const key of ["routeHourDates", "weekdayRouteHourDates"]) {
@@ -4165,7 +4181,38 @@ def agency_csv_refresh_script(partner: dict) -> str:
         }
       }
     }
-    if (!best) return { label: "Location varies", count: 0, stopId: "", stopName: "", lat: null, lon: null };
+    if (!best) return { label: "Location varies", count: 0, stopId: "", stopName: "", lat: null, lon: null, directionId: "" };
+    let directionId = "";
+    let directionCount = 0;
+    for (const [key, count] of stats.weekdayRouteHourStopDirections.entries()) {
+      const [day, itemRoute, itemHour, stopId, stopName, itemDirection] = key.split(SEP);
+      if (
+        day === weekday &&
+        itemRoute === route &&
+        itemHour === hour &&
+        stopId === best.stopId &&
+        stopName === best.stopName &&
+        count > directionCount
+      ) {
+        directionId = itemDirection;
+        directionCount = count;
+      }
+    }
+    if (!directionId) {
+      for (const [key, count] of stats.routeHourStopDirections.entries()) {
+        const [itemRoute, itemHour, stopId, stopName, itemDirection] = key.split(SEP);
+        if (
+          itemRoute === route &&
+          itemHour === hour &&
+          stopId === best.stopId &&
+          stopName === best.stopName &&
+          count > directionCount
+        ) {
+          directionId = itemDirection;
+          directionCount = count;
+        }
+      }
+    }
     const meta = stats.stopCounts.get([best.stopId, best.stopName].join(SEP)) || {};
     return {
       label: `${best.stopName} [${best.stopId}]`,
@@ -4173,8 +4220,15 @@ def agency_csv_refresh_script(partner: dict) -> str:
       stopId: best.stopId,
       stopName: best.stopName,
       lat: meta.lat,
-      lon: meta.lon
+      lon: meta.lon,
+      directionId
     };
+  };
+
+  const directionLabel = (value) => {
+    const cleaned = String(value || "").trim();
+    if (!cleaned) return "";
+    return `Direction ${cleaned}`;
   };
 
   const priority = (score) => {
@@ -4214,7 +4268,14 @@ def agency_csv_refresh_script(partner: dict) -> str:
         && (options.minHour === undefined || hourNumber(item.hour) >= options.minHour)
         && (options.onlyHour === undefined || hourNumber(item.hour) === options.onlyHour))
         .sort((left, right) => right.score - left.score).slice(0, options.limit ?? 6)
-        .map((item) => ({ ...item, stopId: item.stop_id, stopName: item.stop_name, scoreLabel: item.score_label }));
+        .map((item) => ({
+          ...item,
+          stopId: item.stop_id,
+          stopName: item.stop_name,
+          scoreLabel: item.score_label,
+          directionId: item.direction_id || item.directionId || "",
+          directionLabel: directionLabel(item.direction_id || item.directionId || "")
+        }));
     }
     const weekday = weekdayName(target);
     const limit = options.limit ?? 6;
@@ -4292,6 +4353,8 @@ def agency_csv_refresh_script(partner: dict) -> str:
           location: location.label,
           stopId: location.stopId,
           stopName: location.stopName,
+          directionId: location.directionId,
+          directionLabel: directionLabel(location.directionId),
           lat: location.lat,
           lon: location.lon,
           priority: priority(score),
@@ -4354,8 +4417,10 @@ def agency_csv_refresh_script(partner: dict) -> str:
     hourCounts: new Map(stats.hourCounts),
     routeHourCounts: new Map(stats.routeHourCounts),
     routeHourStops: new Map(stats.routeHourStops),
+    routeHourStopDirections: new Map(stats.routeHourStopDirections),
     weekdayRouteHourCounts: new Map(stats.weekdayRouteHourCounts),
     weekdayRouteHourStops: new Map(stats.weekdayRouteHourStops),
+    weekdayRouteHourStopDirections: new Map(stats.weekdayRouteHourStopDirections),
     routeHourDates: new Map(Array.from(stats.routeHourDates.entries()).map(([key, dates]) => [key, new Set(dates)])),
     weekdayRouteHourDates: new Map(Array.from(stats.weekdayRouteHourDates.entries()).map(([key, dates]) => [key, new Set(dates)])),
     stopCounts: new Map(Array.from(stats.stopCounts.entries()).map(([key, stop]) => [key, { ...stop, routes: new Set(stop.routes) }]))
@@ -4365,7 +4430,7 @@ def agency_csv_refresh_script(partner: dict) -> str:
     if (!extra) return merged;
     merged.total += extra.total;
     ["routes", "stops", "dates"].forEach((key) => extra[key].forEach((value) => merged[key].add(value)));
-    ["routeCounts", "hourCounts", "routeHourCounts", "routeHourStops", "weekdayRouteHourCounts", "weekdayRouteHourStops"].forEach((key) => {
+    ["routeCounts", "hourCounts", "routeHourCounts", "routeHourStops", "routeHourStopDirections", "weekdayRouteHourCounts", "weekdayRouteHourStops", "weekdayRouteHourStopDirections"].forEach((key) => {
       mergeCountMap(merged[key], extra[key]);
     });
     ["routeHourDates", "weekdayRouteHourDates"].forEach((key) => {
@@ -4757,13 +4822,14 @@ def agency_csv_refresh_script(partner: dict) -> str:
       eventTime.setUTCHours(eventHour, 0, 0, 0);
       const minutesUntil = (eventTime.getTime() - nowAgency.getTime()) / 60000;
       if (minutesUntil <= 0 || minutesUntil > ALERT_LEAD_MINUTES) return;
-      const key = `${dateStamp}|${item.route}|${item.hour}|${item.stopId}|${ALERT_LEAD_MINUTES}m`;
+      const key = `${dateStamp}|${item.route}|${item.hour}|${item.stopId}|${item.directionId || ""}|${ALERT_LEAD_MINUTES}m`;
       if (sentKeys.has(key)) return;
       sentKeys.add(key);
       changed = true;
+      const directionSuffix = config.key === "madison-metro" && item.directionLabel ? ` (${item.directionLabel})` : "";
       sendDesktopAlert(
-        `${config.title} High-Priority ${ALERT_LEAD_MINUTES}-Minute Warning: Route ${item.route} at ${item.hour}`,
-        `${item.location} - in ~${Math.round(minutesUntil)} min (${item.scoreLabel})`,
+        `${config.title} High-Priority ${ALERT_LEAD_MINUTES}-Minute Warning: Route ${item.route}${directionSuffix} at ${item.hour}`,
+        `${item.location}${directionSuffix} - in ~${Math.round(minutesUntil)} min (${item.scoreLabel})`,
         key,
         true
       );
