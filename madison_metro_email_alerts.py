@@ -33,6 +33,10 @@ import pandas as pd
 DEFAULT_DASHBOARD_URL = (
     "https://ai-rapid-prototyping.github.io/Bus-Bunching-Prediction/agencies/madison-metro.html"
 )
+# Madison Metro static GTFS; stops.txt carries each stop's travel direction
+# (cardinal_direction 0/90/180/270 and stop_desc "...is northbound on...").
+DEFAULT_GTFS_URL = "https://transitdata.cityofmadison.com/GTFS/mmt_gtfs.zip"
+CARDINAL_DEGREES_TO_BOUND = {"0": "Northbound", "90": "Eastbound", "180": "Southbound", "270": "Westbound"}
 
 BASE_REQUIRED_COLUMNS = ["route_id"]
 OPTIONAL_COLUMNS = [
@@ -73,6 +77,11 @@ def parse_args() -> argparse.Namespace:
         "--dashboard-url",
         default=os.getenv("MADISON_METRO_DASHBOARD_URL", DEFAULT_DASHBOARD_URL),
         help="GitHub Pages URL to madison-metro.html. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--gtfs-url",
+        default=os.getenv("MADISON_METRO_GTFS_URL", DEFAULT_GTFS_URL),
+        help="Madison Metro GTFS zip used to look up stop direction (e.g. Eastbound). Default: %(default)s",
     )
     parser.add_argument(
         "--csv",
@@ -553,6 +562,41 @@ def load_dashboard_stats(dashboard_url: str, csv_path: Path) -> tuple[dict, str]
     return stats_from_rows(history_df), source_used
 
 
+def load_stop_directions(gtfs_url: str, timeout: int = 60) -> dict[str, str]:
+    """Return {stop_id: 'Northbound'|'Eastbound'|'Southbound'|'Westbound'} from GTFS stops.txt.
+
+    Uses the cardinal_direction column, falling back to the direction word in stop_desc.
+    Returns an empty dict (alerts still send, without direction) if the feed is unavailable.
+    """
+    import zipfile
+
+    gtfs_url = (gtfs_url or "").strip()
+    if not gtfs_url:
+        return {}
+    try:
+        req = urllib.request.Request(gtfs_url, headers={"User-Agent": "Madison-Metro-Alert-Job/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            archive = zipfile.ZipFile(io.BytesIO(resp.read()))
+        with archive.open("stops.txt") as handle:
+            stops = pd.read_csv(handle, dtype=str).fillna("")
+    except Exception as err:
+        print(f"GTFS stops unavailable ({err}); alerts will omit stop direction.")
+        return {}
+
+    directions: dict[str, str] = {}
+    for row in stops.itertuples(index=False):
+        stop_id = str(getattr(row, "stop_id", "")).strip()
+        if not stop_id:
+            continue
+        bound = CARDINAL_DEGREES_TO_BOUND.get(str(getattr(row, "cardinal_direction", "")).strip())
+        if not bound:
+            match = re.search(r"\b(north|south|east|west)bound\b", str(getattr(row, "stop_desc", "")), re.I)
+            bound = f"{match.group(1).capitalize()}bound" if match else ""
+        if bound:
+            directions[stop_id] = bound
+    return directions
+
+
 def recency_adjustment(dates: Iterable[str] | None, target_date, count: int) -> tuple[float, int | None, bool]:
     """Replicate recencyAdjustment(): returns (weight, days_since, inactive)."""
     parsed = []
@@ -781,7 +825,7 @@ def pluralize(count: int, word: str) -> str:
 
 def event_fields(row: pd.Series) -> dict[str, str]:
     route_label = str(row.get("route_label", "")).strip() or str(row.get("route_id", "")).strip()
-    direction_raw = row.get("direction_id", "")
+    direction_raw = row.get("stop_direction", "")
     direction = "" if pd.isna(direction_raw) else str(direction_raw).strip()
     stop_name = str(row.get("stop_name", "")).strip()
     stop_id = str(row.get("stop_id", "")).strip()
@@ -804,7 +848,7 @@ def event_fields(row: pd.Series) -> dict[str, str]:
     return {
         "time": format_time(row["event_time_local"]),
         "route": (
-            f"Route {route_label} (Direction {direction})"
+            f"Route {route_label} {direction}"
             if direction and direction.lower() != "nan"
             else f"Route {route_label}"
         ),
@@ -1251,6 +1295,8 @@ def main() -> int:
     target_dates = [now_local, now_local + timedelta(days=1)]
     all_events = predict_events_from_dashboard_stats(stats, target_dates, timezone_name)
     events = all_events[all_events["priority"] == "High"].copy()
+    stop_directions = load_stop_directions(args.gtfs_url)
+    events["stop_direction"] = events["stop_id"].astype(str).str.strip().map(stop_directions).fillna("")
     print(
         f"Loaded {stats['total']} operational observations from {source_used}; "
         f"generated {len(all_events)} predicted hotspots ({len(events)} High priority)."
