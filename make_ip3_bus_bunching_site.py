@@ -3518,7 +3518,7 @@ def prediction_map_panel(partner: dict, items: list[dict], horizons: dict | None
 """
     if horizons is not None:
         alert_controls = ""
-        if partner["key"] == "appalcart":
+        if partner["key"] in {"appalcart", "madison-metro"}:
             alert_controls = """
       <div class="desktop-alert-controls" style="display:flex;gap:8px;align-items:center;">
         <button id="desktop-alert-toggle" type="button" style="padding:6px 12px;border:1px solid #1f3a5f;border-radius:4px;background:#ffffff;color:#1f3a5f;font-size:13px;font-weight:600;cursor:pointer;">
